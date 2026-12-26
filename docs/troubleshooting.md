@@ -246,19 +246,19 @@ files, GitHub issues, and PR descriptions written by strangers. It's why everyth
 provider returns arrives fenced in `BEGIN/END UNTRUSTED PROVIDER OUTPUT` markers, and why
 adapters hold no `Write` or `Edit` tools.
 
-### `[claude-code:unrecognized_model] {"model":"glm-5.3"}` when using `quorum-claude-on`
+### `[claude-code:unrecognized_model] {"model":"glm-5.4"}` when using `quorum-claude-on`
 
 **Expected. Not an error.** Claude Code is noting that the model id isn't a known Anthropic
 one — which is exactly right when you've pointed it at a third-party endpoint. Measured:
 the request succeeds and the model answers normally.
 
-**If the id shows a `[1m]` suffix** (`glm-5.3[1m]`), your parent session is running a 1M
+**If the id shows a `[1m]` suffix** (`glm-5.4[1m]`), your parent session is running a 1M
 context variant and the suffix is leaking through the alias mapping. Harmless via this path
 — but pin the model in the preset so the id is deterministic, because that same suffix *is*
 fatal on a direct API call:
 
 ```bash
-echo 'ANTHROPIC_MODEL="glm-5.3"' >> ~/.config/quorum/endpoints/zai.env
+echo 'ANTHROPIC_MODEL="glm-5.4"' >> ~/.config/quorum/endpoints/zai.env
 ```
 
 ### `claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set`
@@ -353,6 +353,7 @@ Suspect a renamed flag before you suspect the model.
 
 ```bash
 quorum-flags          # is every flag the adapter uses still in --help?
+quorum-models --check # is every model the adapters name still served?
 quorum-flags --diff   # what changed in the surface since the last snapshot
 ```
 

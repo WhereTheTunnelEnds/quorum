@@ -15,7 +15,10 @@ OpenRouter's distinguishing trait is **breadth behind one credential**. Every ot
 here is bound to one vendor and one subscription; this one reaches Anthropic, OpenAI and
 Google families through a single key, which makes it the only way to put two *different*
 vendors' frontier models on the same question without holding two subscriptions. Choose the
-model per question rather than per provider.
+model per question rather than per provider: export `QUORUM_OPENROUTER_MODEL`.
+
+The default is a Moonshot model because no other adapter reaches that lab. Pointing the
+default at Google or OpenAI pays per token for a vendor the panel already has.
 
 It is the **wrong** choice for anything the caller already has a subscription for. This is
 metered: every call spends real prepaid balance, while `codex-agent`, `copilot-agent`,
@@ -65,7 +68,7 @@ transcript read like compliance; the filesystem is what settled it.
 # as `empty`, "the model had nothing to say".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in quorum-sanitize; do
+for _q_need in quorum-sanitize quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
@@ -87,7 +90,9 @@ printf . | quorum-sanitize >/dev/null 2>&1 || {
   exit 1
 }
 
-MODEL="${QUORUM_OPENROUTER_MODEL:-google/gemini-2.5-flash}"
+# QUORUM_OPENROUTER_MODEL still overrides, per question; quorum-models applies it.
+MODEL=$(quorum-models get openrouter consult model) && EFFORT=$(quorum-models get openrouter consult effort) \
+  || { echo "status: error — no usable model pin for openrouter/consult. Run: quorum-models"; exit 1; }
 
 PROMPT_FILE=$(mktemp); REQ=$(mktemp); BODY=$(mktemp); ERR=$(mktemp)
 trap 'rm -f "$PROMPT_FILE" "$REQ" "$BODY" "$ERR"' EXIT INT TERM HUP
@@ -97,9 +102,9 @@ PROMPT_EOF
 
 # max_tokens is the budget for reasoning AND content together — see below. Leave it
 # generous; the failure it prevents is silent, and unused tokens are not billed.
-MAXTOK="${QUORUM_OPENROUTER_MAX_TOKENS:-8192}"
-jq -n --rawfile p "$PROMPT_FILE" --arg m "$MODEL" --argjson t "$MAXTOK" \
-  '{model:$m, max_tokens:$t, messages:[{role:"user", content:$p}]}' > "$REQ"
+MAXTOK="${QUORUM_OPENROUTER_MAX_TOKENS:-32000}"
+jq -n --rawfile p "$PROMPT_FILE" --arg m "$MODEL" --argjson t "$MAXTOK" --arg e "$EFFORT" \
+  '{model:$m, max_tokens:$t, reasoning:{effort:$e}, messages:[{role:"user", content:$p}]}' > "$REQ"
 
 # The key reaches neither argv nor the disk: curl reads the header from a /dev/fd pipe.
 # Measured: with -H "Authorization: Bearer $KEY" the key is visible in `ps auxww` for the
@@ -148,14 +153,15 @@ OpenRouter's routing decision, not yours.
 ## Images
 
 Supported, as a **data URI in the message content array** — not as a file path and not as a
-separate parameter. **Measured** on `google/gemini-2.5-flash`: HTTP 200, `finish_reason:
-"stop"`, `prompt_tokens: 1305` for the four-quadrant probe image.
+separate parameter. **Measured** 2026-12-25 on `moonshotai/kimi-k3.1-pro`: HTTP 200,
+`finish_reason: "stop"`, `prompt_tokens: 478` for the four-quadrant probe image, every
+quadrant right.
 
 ```bash
 # Quorum's OWN commands, and they exist only if scripts/install.sh has run. The plugin
 # route installs this adapter WITHOUT them, and absence does not fail loudly -- it renders
 # as an ordinary result. Refuse instead.
-for _q_need in prep-image; do
+for _q_need in prep-image quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
@@ -163,6 +169,8 @@ for _q_need in prep-image; do
   }
 done
 
+MODEL=$(quorum-models get openrouter consult model) && EFFORT=$(quorum-models get openrouter consult effort) \
+  || { echo "status: error — no usable model pin for openrouter/consult. Run: quorum-models"; exit 1; }
 IMG=$(prep-image "<original>")
 
 # base64 -i is the macOS spelling; GNU coreutils wants `base64 -w0 <file>`. Strip newlines
@@ -172,8 +180,8 @@ B64=$(base64 -i "$IMG" | tr -d '\n')
 # The prompt is a TEXT PART inside the same content array, alongside the image part. There
 # is no separate prompt field once content is an array; passing a bare string alongside an
 # image is a 400.
-jq -n --arg u "data:image/png;base64,$B64" --arg q "<the question>" \
-  '{model:"google/gemini-2.5-flash", max_tokens:1024,
+jq -n --arg u "data:image/png;base64,$B64" --arg q "<the question>" --arg m "$MODEL" --arg e "$EFFORT" \
+  '{model:$m, max_tokens:8000, reasoning:{effort:$e},
     messages:[{role:"user", content:[{type:"text", text:$q},
                                      {type:"image_url", image_url:{url:$u}}]}]}' > "$REQ"
 ```

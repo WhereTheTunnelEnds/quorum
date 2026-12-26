@@ -25,7 +25,7 @@ _or_call() {  # $1 = model id, $2 = prompt file
   # So curl's exit status carries no information here and the status code carries all of it.
   _or_body=$(mktemp)
   _or_code=$(jq -n --rawfile p "$2" --arg m "$1" \
-    '{model:$m, max_tokens:1024, messages:[{role:"user", content:$p}]}' \
+    '{model:$m, max_tokens:4096, messages:[{role:"user", content:$p}]}' \
   | qt curl -s -m 300 -o "$_or_body" -w '%{http_code}' \
       https://openrouter.ai/api/v1/chat/completions \
       -H @<(printf 'Authorization: Bearer %s\n' "${OPENROUTER_API_KEY:-}") \
@@ -61,7 +61,7 @@ _or_call() {  # $1 = model id, $2 = prompt file
 }
 
 probe_consult() {   # $1 = file containing the prompt
-  _or_call "google/gemini-2.5-flash" "$1"
+  _or_call "$("$HERE/scripts/quorum-models" get openrouter consult model)" "$1"
 }
 
 # Probe 4: a DELIBERATELY misconfigured call. A bad model id, which OpenRouter answers with

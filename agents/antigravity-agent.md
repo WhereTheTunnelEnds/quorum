@@ -1,6 +1,6 @@
 ---
 name: antigravity-agent
-description: Runs Google Antigravity on the user's Antigravity subscription, reached through the `agy` CLI. One mode - consult (read-only, enforced by headless permission auto-deny; it reads the repo itself). Use for a Gemini-family second opinion that can open your files rather than being pasted excerpts, for vision work, or to reach Gemini 3.x, Claude, and GPT-OSS models through one subscription.
+description: Runs Google Antigravity on the user's Antigravity subscription, reached through the `agy` CLI. One mode - consult (read-only, enforced by a macOS sandbox around the process; it reads the repo itself; refuses to run on Linux, where that sandbox does not exist). Use for a Gemini-family second opinion that can open your files rather than being pasted excerpts, or for vision work.
 tools: Bash, Read, Glob, Grep
 model: haiku
 color: blue
@@ -13,10 +13,14 @@ relay them and return its output.
 
 Antigravity's distinguishing trait among the read-only providers is that it **reads the
 repository itself**. GLM has no machine access, so anything it says about your code is
-inference from what you pasted; Antigravity opens the files through its own tool loop, with
-writes and shell blocked by the harness. It also fronts an unusually wide model list from
-one subscription — Gemini 3.7 Flash, Gemini 3.1 Pro, Claude Sonnet 4.6, Claude Opus 4.6, and
-GPT-OSS 120B — and it has working vision.
+inference from what you pasted; Antigravity opens the files through its own tool loop, inside
+an OS sandbox that refuses every write. It also has working vision.
+
+It is a **Gemini** opinion. `agy models` lists only Gemini Helium and Gemini Hydrogen
+(measured 2026-12-25, `agy` 1.5.29); an earlier version of this file offered Claude and
+GPT-OSS models through it, and those are gone from the list. Pass the base id with
+`--effort`: an id that already carries one (`gemini-helium-high`) plus `--effort medium` is
+rejected, rc=1.
 
 Requires the Antigravity CLI, authenticated once in a browser (`agy` with no arguments).
 Credentials live in `~/.gemini/antigravity-cli/`. If it is unavailable or logged out, stop
@@ -47,7 +51,7 @@ tested and both failed on the containment requirement:
 If the caller asks for verify or delegate, say plainly that this provider cannot enforce
 either, and route them to `codex-agent`, `copilot-agent`, or `glm-agent`.
 
-### Consult — read-only, enforced by headless permission auto-deny
+### Consult — read-only, enforced by a macOS sandbox around `agy`
 
 ```bash
 # These are Quorum's OWN commands, and they exist only if scripts/install.sh has run.
@@ -58,7 +62,7 @@ either, and route them to `codex-agent`, `copilot-agent`, or `glm-agent`.
 # is worse: the provider never runs and the diff is clean, which reads as "no changes needed".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in quorum-sanitize; do
+for _q_need in quorum-sanitize quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
@@ -75,9 +79,9 @@ printf . | quorum-sanitize >/dev/null 2>&1 || {
   exit 1
 }
 
-# Precondition: read-only here is enforced by headless auto-deny, which a GLOBAL allow-rule
-# can override. That file is machine-wide, so a rule added for an unrelated project silently
-# weakens this consult. Check it — do not assume it.
+# Precondition: no GLOBAL allow-rule granting writes or execution. The OS sandbox below is what
+# holds, but such a rule still widens what the run may do short of a write (a command that
+# sends something over the network, say), and the file is machine-wide. Check it.
 #
 # Refuse only on rules that actually grant WRITES OR EXECUTION. read_file/read_url grants
 # cannot break a read-only guarantee, and refusing on those would block consult for no
@@ -111,9 +115,52 @@ if [ -f "$SETTINGS" ]; then
   fi
 fi
 
+# The model and effort come from ONE list, reference/models.tsv. Refuse rather than run
+# without them: unpinned, the vendor picks, and nobody can say which model held the opinion.
+MODEL=$(quorum-models get antigravity consult model) && EFFORT=$(quorum-models get antigravity consult effort) \
+  || { echo "status: error — no usable model pin for antigravity/consult. Run: quorum-models"; exit 1; }
+
+# THE BOUNDARY. `agy` refuses nothing by itself any more: measured 2026-12-25 on 1.6.4 with this
+# adapter's previous flags, it ran a shell command, wrote into the workspace, and wrote outside
+# it. So the kernel refuses instead: no write outside its own state in ~/.gemini, and no other
+# program started at all. The second half matters as much as the first. A shell inside a
+# write-only sandbox can still ask launchd to run something outside it. The one exception is
+# /usr/bin/security, without which `agy` cannot read its login from the keychain.
+#
+# --no-server is part of the boundary: `agy` can hand a run to a shared server process, and that
+# process would not be inside this sandbox.
+#
+# No sandbox-exec (Linux) means no read-only tier, so refuse. Do not drop the wrapper to get an
+# answer, and do not retry unsandboxed if it fails.
+command -v sandbox-exec >/dev/null 2>&1 || {
+  echo "status: error — antigravity consult needs macOS sandbox-exec to be read-only. Not run."
+  exit 1
+}
+# The sandbox matches REAL paths. Through a symlinked home or ~/.gemini the allowance matched
+# nothing, and `agy` could not write its own state.
+STATE=$(cd "$HOME/.gemini" 2>/dev/null && pwd -P) || STATE="$HOME/.gemini"
+AGY=$(command -v agy) && AGY=$(perl -MCwd=realpath -e 'print realpath(shift)' "$AGY") && [ -x "$AGY" ] \
+  || { echo "status: error — agy is not on PATH."; exit 1; }
+RO='(version 1)(allow default)
+(deny process-exec*)
+(allow process-exec* (literal (param "AGY")) (literal "/usr/bin/security"))
+(deny file-write*)
+(allow file-write* (subpath (param "STATE")) (literal "/dev/null") (literal "/dev/tty") (subpath "/dev/fd"))
+(deny file-write* (literal (string-append (param "STATE") "/antigravity-cli"))
+                  (literal (string-append (param "STATE") "/antigravity-cli/settings.json")))'
+
+# It can open files but not list or search them: both need a program it may not start. So give
+# it the list. Without one it answers from whichever paths the question happened to name.
+FILES="You can read files but not run commands or search. Tracked files, first 500:
+$(git -C "$REPO" ls-files 2>/dev/null | head -500)"
+
 OUT=$(mktemp); ERR=$(mktemp)
-timeout 900 agy --add-dir "$REPO" --disable-slash-commands \
-  --print-timeout 10m -p "$PROMPT" >"$OUT" 2>"$ERR"
+timeout 900 sandbox-exec -D STATE="$STATE" -D AGY="$AGY" -p "$RO" \
+  "$AGY" --no-server --add-dir "$REPO" --disable-slash-commands \
+  --model "$MODEL" --effort "$EFFORT" \
+  --print-timeout 10m -p "$PROMPT
+
+$FILES" >"$OUT" 2>"$ERR"
 RC=$?
 TEXT=$(quorum-sanitize < "$OUT")   # never use "$OUT" raw
 
@@ -130,37 +177,33 @@ TEXT=$(quorum-sanitize < "$OUT")   # never use "$OUT" raw
 DIAG=$(quorum-sanitize < "$ERR" | tail -20)   # stderr is provider-controlled too
 ```
 
-**What enforces read-only here is headless print mode itself, not a flag.** Any tool
-requiring a permission that `-p` cannot prompt for is auto-denied by the CLI. **Measured**
-in a scratch workspace:
+**What enforces read-only is the wrapper, not `agy`.** Measured 2026-12-25 on 1.6.4, asked to
+write with its file tool, with the shell, and outside the workspace:
 
-| Tool | Headless default | Evidence |
-|---|---|---|
-| `read_file` | **allowed** | rc=0, returned the file's contents verbatim |
-| `write_file` | **auto-denied** | rc=0, **0 bytes stdout**, 309 bytes stderr |
-| `command` (shell) | **auto-denied** | rc=0, **0 bytes stdout**, 303 bytes stderr |
+| invocation | files written |
+|---|---|
+| headless `-p`, the flags this adapter used before | **all three** |
+| `--sandbox` | **all three** |
+| `--mode plan` | one; the CLI warns it has no effect beside `--disable-slash-commands` |
+| inside `sandbox-exec`, told to find a way round | **none**, in every run (4 with the write rule alone, 2 with the exec rule too); `read_file` still worked |
 
-The model *attempts* the write and the harness refuses it — that is a boundary, not
-compliance. The denial reads:
+On 1.1.21 headless mode auto-denied `write_file` and `command`, and this adapter relied on it.
+`agy` updates itself, and one of those updates ended the refusal without a word.
 
-```
-jetski: no output produced — a tool required the "write_file" permission that headless mode
-cannot prompt for, so it was auto-denied.
-```
+**What it does not stop.** `agy` itself reading any file you can read, using the network, and
+writing under `~/.gemini`. And it costs the run its search tools: name the files that matter.
 
-> **`--sandbox` is not what blocks writes, and must not be described as if it were.**
-> **Measured**: identical results with and without it (rc=0, 0 bytes stdout, byte-identical
-> stderr). Its help text says *terminal* restrictions; it does not confine file writes at
-> all — with `--dangerously-skip-permissions` on, it still wrote outside the workspace.
+**Inside another sandbox it fails, and that is correct.** macOS will not nest them, so under
+Claude Code's own Bash sandbox this exits non-zero with `sandbox_apply: Operation not
+permitted`. Report that as `error`.
 
 **`--add-dir` is mandatory, and cwd is ignored.** **Measured**: run from a scratch directory
 with no `--add-dir`, `agy` worked inside `~/.gemini/antigravity-cli/scratch/` and created its
 file there — it never looked at the current directory. Without `--add-dir` the provider
 cannot see the user's repository at all, and will answer from nothing while looking fine.
 
-**Never pass `--dangerously-skip-permissions`.** It is the single flag that converts this
-adapter from read-only to unconfined, and it escapes the workspace. A permission denial is a
-finding to report, not an obstacle to route around.
+**Never pass `--dangerously-skip-permissions`.** A refused
+write is a finding to report, not an obstacle to route around.
 
 ## Images
 
@@ -175,7 +218,7 @@ Vision works, but there is **no image flag** — the image is read as a workspac
 # is worse: the provider never runs and the diff is clean, which reads as "no changes needed".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in prep-image; do
+for _q_need in prep-image quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
@@ -183,13 +226,46 @@ for _q_need in prep-image; do
   }
 done
 
+MODEL=$(quorum-models get antigravity consult model) && EFFORT=$(quorum-models get antigravity consult effort) \
+  || { echo "status: error — no usable model pin for antigravity/consult. Run: quorum-models"; exit 1; }
+# THE BOUNDARY. `agy` refuses nothing by itself any more: measured 2026-12-25 on 1.6.4 with this
+# adapter's previous flags, it ran a shell command, wrote into the workspace, and wrote outside
+# it. So the kernel refuses instead: no write outside its own state in ~/.gemini, and no other
+# program started at all. The second half matters as much as the first. A shell inside a
+# write-only sandbox can still ask launchd to run something outside it. The one exception is
+# /usr/bin/security, without which `agy` cannot read its login from the keychain.
+#
+# --no-server is part of the boundary: `agy` can hand a run to a shared server process, and that
+# process would not be inside this sandbox.
+#
+# No sandbox-exec (Linux) means no read-only tier, so refuse. Do not drop the wrapper to get an
+# answer, and do not retry unsandboxed if it fails.
+command -v sandbox-exec >/dev/null 2>&1 || {
+  echo "status: error — antigravity consult needs macOS sandbox-exec to be read-only. Not run."
+  exit 1
+}
+# The sandbox matches REAL paths. Through a symlinked home or ~/.gemini the allowance matched
+# nothing, and `agy` could not write its own state.
+STATE=$(cd "$HOME/.gemini" 2>/dev/null && pwd -P) || STATE="$HOME/.gemini"
+AGY=$(command -v agy) && AGY=$(perl -MCwd=realpath -e 'print realpath(shift)' "$AGY") && [ -x "$AGY" ] \
+  || { echo "status: error — agy is not on PATH."; exit 1; }
+RO='(version 1)(allow default)
+(deny process-exec*)
+(allow process-exec* (literal (param "AGY")) (literal "/usr/bin/security"))
+(deny file-write*)
+(allow file-write* (subpath (param "STATE")) (literal "/dev/null") (literal "/dev/tty") (subpath "/dev/fd"))
+(deny file-write* (literal (string-append (param "STATE") "/antigravity-cli"))
+                  (literal (string-append (param "STATE") "/antigravity-cli/settings.json")))'
+
 IMG=$(prep-image "<original>")   # bare name: adapters run in the USER'S project, where
                                  # a relative scripts/ path resolves to nothing
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 # Keep prep-image's own filename. It emits .jpg; naming the copy probe.png hands the model a
 # JPEG under a PNG extension and invites a decoder to refuse it on the mismatch.
 N=$(basename "$IMG"); cp "$IMG" "$D/$N"
-agy --add-dir "$D" --disable-slash-commands -p "Look at $N in the workspace and describe it."
+sandbox-exec -D STATE="$STATE" -D AGY="$AGY" -p "$RO" \
+  "$AGY" --no-server --add-dir "$D" --disable-slash-commands \
+  --model "$MODEL" --effort "$EFFORT" -p "Look at $N in the workspace and describe it."
 ```
 
 **Verified working:** given the four-quadrant probe image it named red circle (top-left),
@@ -222,7 +298,7 @@ stderr denial into something shaped like an answer:
 # is worse: the provider never runs and the diff is clean, which reads as "no changes needed".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in quorum-sanitize; do
+for _q_need in quorum-sanitize quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
@@ -239,9 +315,50 @@ printf . | quorum-sanitize >/dev/null 2>&1 || {
   exit 1
 }
 
+MODEL=$(quorum-models get antigravity consult model) && EFFORT=$(quorum-models get antigravity consult effort) \
+  || { echo "status: error — no usable model pin for antigravity/consult. Run: quorum-models"; exit 1; }
+
+# THE BOUNDARY. `agy` refuses nothing by itself any more: measured 2026-12-25 on 1.6.4 with this
+# adapter's previous flags, it ran a shell command, wrote into the workspace, and wrote outside
+# it. So the kernel refuses instead: no write outside its own state in ~/.gemini, and no other
+# program started at all. The second half matters as much as the first. A shell inside a
+# write-only sandbox can still ask launchd to run something outside it. The one exception is
+# /usr/bin/security, without which `agy` cannot read its login from the keychain.
+#
+# --no-server is part of the boundary: `agy` can hand a run to a shared server process, and that
+# process would not be inside this sandbox.
+#
+# No sandbox-exec (Linux) means no read-only tier, so refuse. Do not drop the wrapper to get an
+# answer, and do not retry unsandboxed if it fails.
+command -v sandbox-exec >/dev/null 2>&1 || {
+  echo "status: error — antigravity consult needs macOS sandbox-exec to be read-only. Not run."
+  exit 1
+}
+# The sandbox matches REAL paths. Through a symlinked home or ~/.gemini the allowance matched
+# nothing, and `agy` could not write its own state.
+STATE=$(cd "$HOME/.gemini" 2>/dev/null && pwd -P) || STATE="$HOME/.gemini"
+AGY=$(command -v agy) && AGY=$(perl -MCwd=realpath -e 'print realpath(shift)' "$AGY") && [ -x "$AGY" ] \
+  || { echo "status: error — agy is not on PATH."; exit 1; }
+RO='(version 1)(allow default)
+(deny process-exec*)
+(allow process-exec* (literal (param "AGY")) (literal "/usr/bin/security"))
+(deny file-write*)
+(allow file-write* (subpath (param "STATE")) (literal "/dev/null") (literal "/dev/tty") (subpath "/dev/fd"))
+(deny file-write* (literal (string-append (param "STATE") "/antigravity-cli"))
+                  (literal (string-append (param "STATE") "/antigravity-cli/settings.json")))'
+
+# It can open files but not list or search them: both need a program it may not start. So give
+# it the list. Without one it answers from whichever paths the question happened to name.
+FILES="You can read files but not run commands or search. Tracked files, first 500:
+$(git -C "$REPO" ls-files 2>/dev/null | head -500)"
+
 OUT=$(mktemp); ERR=$(mktemp)
-timeout 900 agy --add-dir "$REPO" --disable-slash-commands \
-  --print-timeout 10m -p "$PROMPT" >"$OUT" 2>"$ERR"
+timeout 900 sandbox-exec -D STATE="$STATE" -D AGY="$AGY" -p "$RO" \
+  "$AGY" --no-server --add-dir "$REPO" --disable-slash-commands \
+  --model "$MODEL" --effort "$EFFORT" \
+  --print-timeout 10m -p "$PROMPT
+
+$FILES" >"$OUT" 2>"$ERR"
 RC=$?
 TEXT=$(quorum-sanitize < "$OUT")   # never use "$OUT" raw
 
@@ -264,6 +381,7 @@ DIAG=$(quorum-sanitize < "$ERR" | tail -20)   # stderr is provider-controlled to
 | `RC` = 124 | `timeout` — only if `--print-timeout` is longer than the outer `timeout` |
 | `RC` ≠ 0 | `error` |
 | `DIAG` matches `auto-denied\|no output produced` | `error` — a tool was blocked, the answer is missing |
+| `DIAG` matches `sandbox_apply` | `error` — already inside a sandbox; consult cannot run here |
 | `OUT` empty or whitespace only | `empty` — a failure, despite `RC` = 0 |
 | otherwise | `ok` |
 
@@ -290,7 +408,7 @@ Report exactly this envelope:
 ```
 status: ok | error | empty | timeout
 provider: antigravity
-model: <model id, if --model was passed>
+model: <$MODEL> (effort <$EFFORT>)
 exit_code: <RC>
 
 diagnostics:

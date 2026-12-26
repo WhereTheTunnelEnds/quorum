@@ -4,7 +4,7 @@
 # Z.AI silently redirects a RETIRED model id to a different model and still returns HTTP 200
 # with a correct answer and an identical response shape. Measured 2026-09-09: `glm-4.6` and
 # `glm-4.5-air` are both answered by `glm-5.3-flash`; only a wholly unknown id returns 400.
-# The adapter asks for `glm-5.3`, which is honoured today, so this is a trap that is armed
+# The adapter's pinned id is honoured today, so this is a trap that is armed
 # rather than a bug that has fired -- the day that id retires, the panel starts recording a
 # smaller flash model's opinion as GLM's. `quorum-flags` cannot catch it: that watches CLI
 # flags, and this substitution involves no flag at all.
@@ -111,9 +111,10 @@ run_block() { # run_block <model-in-response> ; echoes "WANT|GOT"
 }
 
 # 1. the id is honoured -- GOT_MODEL must equal WANT_MODEL
-r=$(run_block "glm-5.3"); w=${r%%|*}; g=${r##*|}
-check "honoured id: WANT_MODEL resolved (got '$w')" "$([ "$w" = "glm-5.3" ] && echo 0 || echo 1)"
-check "honoured id: GOT_MODEL read back as '$g'" "$([ "$g" = "glm-5.3" ] && echo 0 || echo 1)"
+PINNED=$("$REPO/scripts/quorum-models" get glm consult model)
+r=$(run_block "$PINNED"); w=${r%%|*}; g=${r##*|}
+check "honoured id: WANT_MODEL resolved (got '$w')" "$([ -n "$w" ] && [ "$w" = "$PINNED" ] && echo 0 || echo 1)"
+check "honoured id: GOT_MODEL read back as '$g'" "$([ -n "$g" ] && [ "$g" = "$PINNED" ] && echo 0 || echo 1)"
 check "honoured id: they match, so no diagnostics is correct" "$([ "$w" = "$g" ] && echo 0 || echo 1)"
 
 # 2. the measured substitution -- a different model answered

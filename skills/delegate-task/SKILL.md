@@ -37,6 +37,10 @@ delegate needs must fit in the task description you write; it cannot see this se
 Adapters you added yourself with `add-provider` slot in here the same way. Route to them
 by the capability they actually have, not by novelty.
 
+Delegates run at medium effort; consult and verify run at high. For a task that has already
+defeated one attempt, tell the adapter to export `QUORUM_<PROVIDER>_EFFORT=high` first.
+`quorum-models` prints what each provider will run.
+
 ## Workflow
 
 1. **Write a self-contained task description.** State the goal, the constraints, the files

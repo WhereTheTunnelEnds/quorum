@@ -30,7 +30,7 @@ questions.
 |---|---|---|
 | Codex | `--sandbox read-only` | OS-level sandbox |
 | Copilot | `--plan` | Harness blocks edits and mutating shell |
-| Antigravity | headless `-p` auto-denying any permission it cannot prompt for | Harness refusal — **not** `--sandbox`, which does nothing here |
+| Antigravity | `sandbox-exec` around the whole process, denying writes outside `~/.gemini` and every other program | OS-level sandbox, macOS only — **not** `agy`'s own `--sandbox`, which stops nothing. Refuses to run on Linux |
 | GLM | Direct HTTPS call to the Messages API | No machine access at all |
 | Ollama | Direct HTTP call to a local model server | No machine access at all; **no harness of any kind** |
 | OpenRouter | Direct HTTPS call to a chat-completions gateway | No machine access at all; no server-side tool loop |
@@ -38,11 +38,12 @@ questions.
 
 Two of those are worth dwelling on, because their enforcement story is the least obvious:
 
-**Antigravity** is the only one whose read-only comes from a *refusal* rather than a flag.
-Measured: `--sandbox` produces byte-identical output with and without it, while headless
-`-p` refuses `write_file` outright. The model tries and is denied. That guarantee can be
-overridden by a global allow-rule, so its adapter checks for one and refuses to run rather
-than quietly claiming a boundary it no longer has.
+**Antigravity** used to rest on a refusal by its own harness, and the vendor removed it. On
+1.1.21 headless `-p` denied `write_file` and shell commands. On 1.6.4, measured 2026-12-25 with
+the same flags, it did both, including a write outside the workspace. `agy` updates itself, so
+nothing on this side changed. The adapter now wraps it in a macOS sandbox that denies writes
+and denies starting any other program, so there is no shell to ask launchd for help. `agy`
+itself can still read what you can read, and use the network.
 
 **Ollama** has no sandbox, no tool loop, and no file-editing capability at all — so it is
 read-only by *absence*, and gets a consult tier only. That is why its adapter has no verify

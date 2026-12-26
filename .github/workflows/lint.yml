@@ -195,7 +195,7 @@ jobs:
           python3 - <<'PY'
           import re, pathlib, sys
           OWN = {'quorum-sanitize','prep-image','make-probe-image','quorum-claude-on',
-                 'quorum-flags','quorum-status','quorum-verify','quorum-auth','quorum-setup'}
+                 'quorum-flags','quorum-models','quorum-status','quorum-verify','quorum-auth','quorum-setup'}
           bad = tot = 0
           # commands/ and the build-adapter TEMPLATES are in scope, not just agents and
           # skills. adapter.md.template does not end in .md, so `skills/**/*.md` never
@@ -238,7 +238,7 @@ jobs:
 
       - name: README documents every command that gets installed
         run: |
-          # install.sh puts nine commands on the user's PATH. The README documented six.
+          # install.sh put nine commands on the user's PATH and the README documented six.
           # quorum-sanitize was missing -- the one every adapter now refuses to run without --
           # along with quorum-claude-on, which is how GLM's verify and delegate tiers work at
           # all, and make-probe-image. A command a user has but cannot find out about is
@@ -275,11 +275,11 @@ jobs:
           done
           # Say what this proved and what it did not. The previous wording -- "every
           # installed command is reached by a test" -- was true and got quoted as 9/9
-          # coverage in a release note and a PR. Measured, the suite EXECUTES six of the
-          # nine; quorum-setup, quorum-auth and quorum-verify make live network calls and
+          # coverage in a release note and a PR. Measured, the suite EXECUTES seven of the
+          # ten; quorum-setup, quorum-auth and quorum-verify make live network calls and
           # are only read. tests/test-tools-are-executed.sh measures that by shimming each
           # tool, and fails if the set changes in either direction.
-          [ "$fail" = 0 ] && echo "every installed command is reached by a test (reached != executed: see tests/test-tools-are-executed.sh, 6 of 9 run)"
+          [ "$fail" = 0 ] && echo "every installed command is reached by a test (reached != executed: see tests/test-tools-are-executed.sh, 7 of 10 run)"
           exit $fail
 
       - name: Every worktree block verifies where the worktree landed

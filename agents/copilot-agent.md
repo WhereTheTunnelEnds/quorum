@@ -318,13 +318,18 @@ traffic at all.
 | Flag | Use |
 |---|---|
 | `--model <id>` | Copilot is itself multi-model. Pin it for reproducibility rather than relying on the shifting default. |
-| `--effort low…max` | Cheap for summaries, high for real debugging. |
+| `--reasoning-effort <level>` | `none` to `max`, from the CLI's own help on 1.0.95. The short spelling this table used to name is no longer listed there. |
 | `--agent explore` | Copilot's own read-only exploration subagent — good for "how does X work" over a big repo. |
 | `--agent <name>` | Any custom agent, non-interactively. |
 | `--context long_context` | Large inputs. |
 | `--add-dir <dir>` | Grant access to a path outside cwd. |
 | `--max-ai-credits <n>` | Hard budget ceiling on a session. |
 | `-r` / `--resume`, `--session-id` | Follow-up questions that build on prior analysis. |
+
+**This adapter has no pin in `reference/models.tsv`.** On 2026-12-25 every call here failed
+with *"Access denied by policy settings"* (rc=1), so no model id or effort could be measured.
+If you see that message, it is the user's Copilot policy, not a flag: point them at
+<https://github.com/settings/copilot>.
 
 Do not reach for `--yolo`, `--allow-all`, or `--allow-all-paths`. `--allow-all-tools` is
 justified **only** inside a delegate-mode worktree.

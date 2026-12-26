@@ -89,6 +89,7 @@ built by walking into each of those failures first.
 | **`quorum-setup`** | Guided first run: prerequisites, PATH, provider choice, auth, then proof |
 | **`quorum-auth`** | Diagnoses what's unauthenticated and gives the one command that fixes each |
 | **`quorum-flags`** | Checks every flag the adapters depend on still exists in the live CLI |
+| **`quorum-models`** | Prints the model and effort each adapter runs, from one list. `--check` asks the vendors whether those models are still served, and names any it could not ask |
 | **`quorum-sanitize`** | Neutralises the untrusted-output fence and strips control characters from provider text. Every adapter pipes through it and refuses to run without it |
 | **`quorum-claude-on`** | Points Claude Code at a non-Anthropic endpoint, which is how GLM's verify and delegate tiers get a real tool loop |
 | **`prep-image`, `make-probe-image`** | Normalise a photo to something every vision endpoint accepts; generate a known-content probe image |
@@ -140,6 +141,21 @@ quorum-verify --all   # four live checks per provider — the one that proves it
 Removing it later is `./scripts/install.sh --uninstall`; it names what it deliberately leaves
 alone.
 
+### Updating
+
+Update both halves, the clone first:
+
+```bash
+cd quorum && git pull && ./scripts/install.sh
+claude plugin marketplace update quorum
+claude plugin update quorum
+```
+
+`git pull` updates the commands you already have, but only `install.sh` links new ones, and
+updating the plugin does neither. **0.7.0 adds `quorum-models`**: until you re-run `install.sh`
+from an updated clone, Codex, GLM, Antigravity, OpenRouter and the second Claude account refuse
+to run. Copilot and Ollama are unaffected.
+
 ## What it costs you in context
 
 Measured with `claude plugin details quorum@quorum` on a real install:
@@ -175,7 +191,7 @@ documented: [docs/providers.md](docs/providers.md).
 | Codex | `codex` CLI, `codex login` (ChatGPT subscription) |
 | Copilot | `copilot` CLI (GitHub Copilot subscription) |
 | GLM | `Z_AI_API_KEY` exported from `~/.zshenv` (Z.AI Coding Plan) |
-| Antigravity | `agy` CLI, one browser login (Antigravity subscription). **Consult only** |
+| Antigravity | `agy` CLI, one browser login (Antigravity subscription). **Consult only, macOS only**: its read-only boundary is a macOS sandbox |
 | OpenRouter | `OPENROUTER_API_KEY` exported from `~/.zshenv`. Metered per token, **not** a subscription. **Consult only** |
 | Claude (2nd sub) | `CLAUDE_ALT_OAUTH_TOKEN` from `claude setup-token`. Separate quota, full repo access |
 | anything else | build it with `/quorum:add-provider` |

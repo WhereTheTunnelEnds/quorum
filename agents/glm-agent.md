@@ -45,7 +45,7 @@ GLM has no access to this machine in this mode, so **inline any file contents** 
 # is worse: the provider never runs and the diff is clean, which reads as "no changes needed".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in quorum-sanitize; do
+for _q_need in quorum-sanitize quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
@@ -78,9 +78,10 @@ trap 'rm -f "$PROMPT_FILE" "$REQ" "$BODY"' EXIT INT TERM HUP
 
 # ONE variable for the model, used by both the request and the check below. Written twice,
 # they drift: the request gets updated and the check keeps validating the old name forever.
-WANT_MODEL=glm-5.3
-jq -n --rawfile p "$PROMPT_FILE" --arg m "$WANT_MODEL" \
-  '{model:$m, max_tokens:64000, messages:[{role:"user", content:$p}]}' > "$REQ"
+WANT_MODEL=$(quorum-models get glm consult model) && EFFORT=$(quorum-models get glm consult effort) \
+  || { echo "status: error — no usable model pin for glm/consult. Run: quorum-models"; exit 1; }
+jq -n --rawfile p "$PROMPT_FILE" --arg m "$WANT_MODEL" --arg e "$EFFORT" \
+  '{model:$m, max_tokens:64000, output_config:{effort:$e}, messages:[{role:"user", content:$p}]}' > "$REQ"
 
 # -o + -w '%{http_code}', NOT a bare pipe. The status code and .stop_reason are the two
 # things the classification table below is written in terms of, and the previous version of
@@ -108,14 +109,10 @@ TEXT=$(jq -r 'if .content then ([.content[] | select(.type=="text") | .text] | j
 STOP=$(jq -r '.stop_reason // ""' "$BODY")
 ERRMSG=$(jq -r '.error.message // ""' "$BODY" | quorum-sanitize)   # provider-controlled
 # WHICH MODEL ACTUALLY ANSWERED. Z.AI silently redirects retired model ids to a smaller one
-# and still returns HTTP 200 -- measured 2026-09-09:
-#   glm-4.6     -> answered as glm-5.3-flash    (200, no warning)
-#   glm-4.5-air -> answered as glm-5.3-flash    (200, no warning)
-#   glm-5.3     -> answered as glm-5.3          (honoured, which is why this is not yet a bug)
-#   garbage     -> HTTP 400
-# Only a wholly unknown id errors. So the day glm-5.3 is retired, this adapter starts
-# relaying a weaker flash model while the panel records it as a glm-5.3 opinion. quorum-flags
-# cannot catch it: that checks CLI flags, and this substitution involves no flag at all.
+# and still returns HTTP 200 -- measured 2026-09-09, glm-4.6 and glm-4.5-air were both
+# answered by glm-5.3-flash with no warning. Re-measured 2026-12-25, both ids are honoured
+# again: the vendor turns this on and off, so the readback stays. `quorum-models --check`
+# makes the same comparison on demand; this one covers the call that matters.
 GOT_MODEL=$(jq -r '.model // ""' "$BODY" | quorum-sanitize)        # provider-controlled
 
 rm -f "$PROMPT_FILE" "$REQ" "$BODY"
@@ -223,7 +220,20 @@ truncated mid-sentence … classifies as `ok`"* — and prescribed checking `sto
 adapter did not implement it. A contract the adapters do not follow is documentation, not a
 contract.
 
-Model ids carry **no `[1m]` suffix** — it's `glm-5.3`, not `glm-5.3[1m]`. The suffixed form
+**Effort is honoured, and a misspelt one is accepted in silence.** Measured 2026-12-25 on
+`glm-5.4`, one arithmetic question, three runs each, mean output tokens:
+
+| `output_config.effort` | `low` | `medium` | `high` | `max` | omitted |
+|---|---|---|---|---|---|
+| output tokens | 598 | 786 | 1,725 | 1,854 | 1,595 |
+
+`effort: "bogus"` returned HTTP 200 like any other value, which is why `quorum-models`
+validates the word before it is sent. The token-budget tables above were measured on
+`glm-5.3` with effort omitted. On `glm-5.4` at `high` there is one data point: a 100 KB review
+took **772 s** and 57,693 output tokens, close to both the 900 s deadline and the 64,000 cap. For
+a larger input, set `QUORUM_GLM_EFFORT=medium` first.
+
+Model ids carry **no `[1m]` suffix** — it's `glm-5.4`, not `glm-5.4[1m]`. The suffixed form
 returns `modelCode: does not exist`. Query the live list rather than trusting this file:
 
 ```bash
@@ -299,13 +309,16 @@ throwaway worktree:
 # is worse: the provider never runs and the diff is clean, which reads as "no changes needed".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in quorum-claude-on; do
+for _q_need in quorum-claude-on quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
     exit 1
   }
 done
+
+MODEL=$(quorum-models get glm verify model) && EFFORT=$(quorum-models get glm verify effort) \
+  || { echo "status: error — no usable model pin for glm/verify. Run: quorum-models"; exit 1; }
 
 # Namespaced by repo, so two projects side by side cannot land in each other's worktree.
 REPO=$(git rev-parse --show-toplevel)
@@ -338,6 +351,7 @@ if [ "$LANDED" != "$(cd "$WT" 2>/dev/null && pwd -P)" ]; then
 fi
 
 ( cd "$WT" && timeout 900 quorum-claude-on zai -p "<question>. Verify by running <exact command>; report the real output." \
+    --model "$MODEL" --effort "$EFFORT" \
     --allowedTools "Read,Glob,Grep,Bash" \
     --disallowedTools "Write,Edit,NotebookEdit" )
 
@@ -408,13 +422,16 @@ implementation work done without spending Claude subscription quota.
 # is worse: the provider never runs and the diff is clean, which reads as "no changes needed".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in quorum-claude-on; do
+for _q_need in quorum-claude-on quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
     exit 1
   }
 done
+
+MODEL=$(quorum-models get glm delegate model) && EFFORT=$(quorum-models get glm delegate effort) \
+  || { echo "status: error — no usable model pin for glm/delegate. Run: quorum-models"; exit 1; }
 
 # A unique name per delegation. `$TASK_SLUG` was referenced here and defined NOWHERE in the
 # repo -- measured, it is the only occurrence of the name -- so it expanded to empty and
@@ -468,7 +485,8 @@ if [ "$LANDED" != "$(cd "$WT" 2>/dev/null && pwd -P)" ]; then
   exit 1
 fi
 
-( cd "$WT" && quorum-claude-on zai -p "<the task>" --dangerously-skip-permissions )
+( cd "$WT" && quorum-claude-on zai -p "<the task>" \
+    --model "$MODEL" --effort "$EFFORT" --dangerously-skip-permissions )
 
 git -C "$WT" --no-pager diff --stat
 git -C "$WT" status --porcelain # untracked files: `diff --stat` shows NOTHING for a file the
@@ -567,7 +585,7 @@ panel is for: knowing which model held which position. If `GOT_MODEL` differs fr
 
 ```
 diagnostics:
-requested glm-5.3 but glm-5.3-flash answered — the id may have been retired
+requested glm-5.4 but glm-5.3-flash answered — the id may have been retired
 ```
 
 This is the same class as `quorum-flags`, one layer down. That tool catches a vendor

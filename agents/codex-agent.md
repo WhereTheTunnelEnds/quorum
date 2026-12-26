@@ -25,7 +25,20 @@ Your caller specifies **consult**, **verify**, or **delegate**. If they didn't, 
 ### Consult — OS-enforced read-only
 
 ```bash
-cat <<'PROMPT_EOF' | codex exec --sandbox read-only --skip-git-repo-check -
+for _q_need in quorum-models; do
+  command -v "$_q_need" >/dev/null 2>&1 || {
+    echo "status: error — $_q_need is not on PATH."
+    echo "Run scripts/install.sh from the Quorum repo, then retry."
+    exit 1
+  }
+done
+# The model and effort come from ONE list, reference/models.tsv. Refuse rather than run
+# without them: unpinned, the vendor picks, and nobody can say which model held the opinion.
+MODEL=$(quorum-models get codex consult model) && EFFORT=$(quorum-models get codex consult effort) \
+  || { echo "status: error — no usable model pin for codex/consult. Run: quorum-models"; exit 1; }
+
+cat <<'PROMPT_EOF' | codex exec --model "$MODEL" -c model_reasoning_effort="$EFFORT" \
+    --sandbox read-only --skip-git-repo-check -
 <the question>
 PROMPT_EOF
 ```
@@ -42,7 +55,18 @@ Add `--json` when the caller wants parseable JSONL rather than prose.
 For code review specifically, Codex ships a dedicated subcommand:
 
 ```bash
-codex exec review -c sandbox_mode="read-only"
+for _q_need in quorum-models; do
+  command -v "$_q_need" >/dev/null 2>&1 || {
+    echo "status: error — $_q_need is not on PATH."
+    echo "Run scripts/install.sh from the Quorum repo, then retry."
+    exit 1
+  }
+done
+MODEL=$(quorum-models get codex consult model) && EFFORT=$(quorum-models get codex consult effort) \
+  || { echo "status: error — no usable model pin for codex/consult. Run: quorum-models"; exit 1; }
+
+codex exec review -c sandbox_mode="read-only" \
+  -c model="$MODEL" -c model_reasoning_effort="$EFFORT"
 # NOT `--sandbox read-only`. `codex exec review` is a separate subcommand from `codex exec`
 # and defines no --sandbox flag: measured, `codex exec review --sandbox read-only` exits 2
 # with "error: unexpected argument '--sandbox' found". It does take -c config overrides, so
@@ -57,6 +81,16 @@ most test runners (they write caches, coverage, build artifacts). So verificatio
 `workspace-write` — pointed at a throwaway worktree, never the user's tree:
 
 ```bash
+for _q_need in quorum-models; do
+  command -v "$_q_need" >/dev/null 2>&1 || {
+    echo "status: error — $_q_need is not on PATH."
+    echo "Run scripts/install.sh from the Quorum repo, then retry."
+    exit 1
+  }
+done
+MODEL=$(quorum-models get codex verify model) && EFFORT=$(quorum-models get codex verify effort) \
+  || { echo "status: error — no usable model pin for codex/verify. Run: quorum-models"; exit 1; }
+
 # Namespaced by repo, so two projects side by side cannot land in each other's worktree.
 REPO=$(git rev-parse --show-toplevel)
 # BUILD THE WORKTREE WITH THESE COMMANDS AND NOTHING ELSE. Do not use EnterWorktree or any
@@ -87,7 +121,8 @@ if [ "$LANDED" != "$(cd "$WT" 2>/dev/null && pwd -P)" ]; then
   exit 1
 fi
 
-cat <<'PROMPT_EOF' | codex exec -C "$WT" --sandbox workspace-write --skip-git-repo-check -
+cat <<'PROMPT_EOF' | codex exec -C "$WT" --model "$MODEL" -c model_reasoning_effort="$EFFORT" \
+    --sandbox workspace-write --skip-git-repo-check -
 <the question>. Verify by running <exact command> and report the real output.
 PROMPT_EOF
 
@@ -123,6 +158,16 @@ Remove the scratch worktree when done: `git worktree remove --force "$WT"`.
 **Never run write mode in the user's working tree.**
 
 ```bash
+for _q_need in quorum-models; do
+  command -v "$_q_need" >/dev/null 2>&1 || {
+    echo "status: error — $_q_need is not on PATH."
+    echo "Run scripts/install.sh from the Quorum repo, then retry."
+    exit 1
+  }
+done
+MODEL=$(quorum-models get codex delegate model) && EFFORT=$(quorum-models get codex delegate effort) \
+  || { echo "status: error — no usable model pin for codex/delegate. Run: quorum-models"; exit 1; }
+
 # A unique name per delegation. `$TASK_SLUG` was referenced here and defined NOWHERE in the
 # repo -- measured, it is the only occurrence of the name -- so it expanded to empty and
 # every delegation resolved to the same branch and the same path. Two concurrent
@@ -175,7 +220,8 @@ if [ "$LANDED" != "$(cd "$WT" 2>/dev/null && pwd -P)" ]; then
   exit 1
 fi
 
-cat <<'PROMPT_EOF' | codex exec -C "$WT" --sandbox workspace-write --skip-git-repo-check -
+cat <<'PROMPT_EOF' | codex exec -C "$WT" --model "$MODEL" -c model_reasoning_effort="$EFFORT" \
+    --sandbox workspace-write --skip-git-repo-check -
 <the task>
 PROMPT_EOF
 
@@ -223,7 +269,7 @@ pass the prompt through **stdin** with a trailing `-`:
 # is worse: the provider never runs and the diff is clean, which reads as "no changes needed".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in prep-image; do
+for _q_need in prep-image quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
@@ -231,8 +277,11 @@ for _q_need in prep-image; do
   }
 done
 
+MODEL=$(quorum-models get codex consult model) && EFFORT=$(quorum-models get codex consult effort) \
+  || { echo "status: error — no usable model pin for codex/consult. Run: quorum-models"; exit 1; }
 IMG=$(prep-image "<original photo>")     # normalizes HEIC/oversized to JPEG
 echo "$QUESTION" | timeout 600 codex exec \
+  --model "$MODEL" -c model_reasoning_effort="$EFFORT" \
   --sandbox read-only --skip-git-repo-check \
   -i "$IMG" -
 ```
@@ -255,10 +304,19 @@ failure rate that was really that ambiguity being scored as error. See
 |---|---|
 | `-C <dir>` | Working directory. Essential for worktree runs. |
 | `--json` | JSONL output for programmatic consumption. |
-| `-m` / `--model` | Pin the model rather than drifting with the default. |
+| `--model`, `-c model_reasoning_effort=` | Set from `quorum-models`, never by hand. If your caller names a model or effort, export `QUORUM_CODEX_MODEL` / `QUORUM_CODEX_EFFORT` first. |
 | `resume --last` | Follow-up that builds on the previous session's context. |
 | `exec review` | Repo code review. |
 | `--skip-git-repo-check` | Run outside a git repo. |
+
+**Leaving the effort unset is not neutral.** Measured 2026-12-25 on `gpt-6-astra`: the banner
+prints `reasoning effort: none`, but the run behaves as `low` (152 reasoning tokens unset, 147
+at `low`, 181 at `high`, one run each). An explicit `none` is rejected, rc=1. So an unpinned
+panelist was answering at the lowest effort the model offers.
+
+**A model in the API is not necessarily in the subscription.** `gpt-6.3-astra` exists on
+OpenRouter and returns 400 `model_not_in_accessible_catalog` on a ChatGPT account. The list
+that counts is `codex debug models`.
 
 Codex is agentic and can take minutes on a hard problem. Let it finish rather than killing
 and retrying — a retry restarts the reasoning from scratch and costs the same quota again.
@@ -285,7 +343,7 @@ Redirect to files and check `$?` directly, as below.
 # is worse: the provider never runs and the diff is clean, which reads as "no changes needed".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in quorum-sanitize; do
+for _q_need in quorum-sanitize quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
@@ -302,8 +360,14 @@ printf . | quorum-sanitize >/dev/null 2>&1 || {
   exit 1
 }
 
+# The model and effort come from ONE list, reference/models.tsv. Refuse rather than run
+# without them: unpinned, the vendor picks, and nobody can say which model held the opinion.
+MODEL=$(quorum-models get codex consult model) && EFFORT=$(quorum-models get codex consult effort) \
+  || { echo "status: error — no usable model pin for codex/consult. Run: quorum-models"; exit 1; }
+
 OUT=$(mktemp); ERR=$(mktemp)
-cat "$PROMPT_FILE" | timeout 900 codex exec --sandbox read-only --skip-git-repo-check - \
+cat "$PROMPT_FILE" | timeout 900 codex exec --model "$MODEL" -c model_reasoning_effort="$EFFORT" \
+    --sandbox read-only --skip-git-repo-check - \
   >"$OUT" 2>"$ERR"
 RC=$?
 TEXT=$(quorum-sanitize < "$OUT")   # never use "$OUT" raw
@@ -334,6 +398,7 @@ Report exactly this envelope:
 ```
 status: ok | error | empty | timeout
 provider: codex
+model: <$MODEL> (effort <$EFFORT>)
 exit_code: <RC>
 
 diagnostics:

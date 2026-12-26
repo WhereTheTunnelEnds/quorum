@@ -125,7 +125,8 @@ auth code — installs and logins are printed for **you** to run, because vendor
 execute remote code, logins bind your paid accounts, and anything pasted into an agent chat
 becomes transcript.
 
-That symlinks eight commands into `~/.local/bin`, so `git pull` updates them. If the script
+That symlinks Quorum's commands into `~/.local/bin`, so `git pull` updates them. Re-run it
+after each pull anyway: only `install.sh` links a command that is new. If the script
 says that directory isn't on your `PATH`, add it **in `~/.zshenv`, not `~/.zshrc`**:
 
 ```bash
@@ -158,11 +159,9 @@ call is the only evidence: GLM gets an API request, Ollama a `/api/tags` fetch, 
 token), Claude a credential check.
 
 It uses `command -v` only for providers that genuinely ship a binary named after themselves,
-and for `copilot` and `agy` that is *all* it is — a stub implementing only `--version` is
-reported OK. That is a presence check, not an auth check, which is why the table says
-`installed` rather than `logged in` for `agy`. `codex` is the exception: it gets a real
-`codex login status`. Measured against a stub answering only `--version`: copilot and agy
-report OK, codex reports `not logged in`.
+and for `copilot` and `agy` that is *all* it is. Those two show `??` and "access NOT tested",
+never OK: they used to show OK, and on 2026-12-25 the copilot row was green while every
+Copilot call was refused. `codex` is the exception: it gets a real `codex login status`.
 
 What it never does is infer *absence* from a missing binary — see the
 [field notes](field-notes.md#a-missing-binary-proves-nothing-about-a-provider).
@@ -315,15 +314,15 @@ to overwrite an existing file.) The preset it writes:
 ```bash
 ANTHROPIC_BASE_URL="https://api.z.ai/api/anthropic"
 ANTHROPIC_AUTH_TOKEN="${Z_AI_API_KEY:?set Z_AI_API_KEY in ~/.zshenv}"
-ANTHROPIC_DEFAULT_OPUS_MODEL="glm-5.3"
-ANTHROPIC_DEFAULT_SONNET_MODEL="glm-5.3"
+ANTHROPIC_DEFAULT_OPUS_MODEL="glm-5.4"
+ANTHROPIC_DEFAULT_SONNET_MODEL="glm-5.4"
 ANTHROPIC_DEFAULT_HAIKU_MODEL="glm-5-turbo"
-ANTHROPIC_MODEL="glm-5.3"
+ANTHROPIC_MODEL="glm-5.4"
 CLAUDE_CODE_AUTO_COMPACT_WINDOW="1048576"
 ```
 
 `ANTHROPIC_MODEL` is worth pinning: without it, a parent session running a `[1m]` context
-variant leaks that suffix into the model id (`glm-5.3[1m]`). Measured as harmless through
+variant leaks that suffix into the model id (`glm-5.4[1m]`). Measured as harmless through
 this path, but the bare id is deterministic — and that exact suffix *is* fatal on a direct
 API call.
 
@@ -338,11 +337,11 @@ failures:
 
 ```
 ⚠ claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set
-[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
 ```
 
 The first is Claude Code noting that this run points at a third-party endpoint — which is
-the entire point. The second is it saying `glm-5.3` isn't a model *it* knows, which is also
+the entire point. The second is it saying `glm-5.4` isn't a model *it* knows, which is also
 correct. Both appear on every successful run. See
 [troubleshooting.md](troubleshooting.md).
 

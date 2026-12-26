@@ -90,6 +90,7 @@ That distinction is what everything downstream trusts.
 quorum-setup --check             # readiness, non-interactive
 scripts/quorum-verify --all      # real calls; costs a little quota on each provider
 scripts/quorum-flags             # do the flags the adapters use still exist?
+scripts/quorum-models --check    # are the models the adapters name still served?
 ```
 
 **If you touched `quorum-setup`, `quorum-auth`, or `install.sh`, drive the interactive path
