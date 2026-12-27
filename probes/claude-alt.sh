@@ -56,7 +56,9 @@ _ca_call() {  # $1 = prompt file, rest = extra flags
 }
 
 probe_consult() {   # $1 = file containing the prompt
-  _ca_call "$1"
+  # The adapter's own pin. Without it this passed on Claude's default model while the pinned
+  # one could have been unavailable on that plan.
+  _ca_call "$1" --model "$("$HERE/scripts/quorum-models" get claude-alt consult model)"
 }
 
 # Probe 4: a DELIBERATELY misconfigured call. A bad model id, which exits 1 and names the

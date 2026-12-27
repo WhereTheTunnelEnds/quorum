@@ -84,18 +84,20 @@ fi
 # runs only when the key call SUCCEEDS, so any transport failure, expired key, rate limit or
 # 5xx silently skipped it and said nothing. The documented remedy for "verify and delegate
 # tiers will fail" was unavailable in exactly the situations that print that message.
+_qm="$(cd -P "$(dirname "$_qsrc")" && pwd)/quorum-models"
 _write_preset() {  # $1 = path
   mkdir -p "$(dirname "$1")"
+  _pm=$("$_qm" get glm delegate model) || return 1
   cat > "$1" <<PRESET
 # Z.AI endpoint for quorum-claude-on. Contains NO key material: the token is read from the
 # environment at run time, so this file is safe to keep and safe to back up.
 ANTHROPIC_BASE_URL="https://api.z.ai/api/anthropic"
 ANTHROPIC_AUTH_TOKEN="\${Z_AI_API_KEY:?set Z_AI_API_KEY in $QUORUM_ENVFILE_SHORT}"
-ANTHROPIC_DEFAULT_OPUS_MODEL="glm-5.3"
-ANTHROPIC_DEFAULT_SONNET_MODEL="glm-5.3"
+ANTHROPIC_DEFAULT_OPUS_MODEL="$_pm"
+ANTHROPIC_DEFAULT_SONNET_MODEL="$_pm"
 ANTHROPIC_DEFAULT_HAIKU_MODEL="glm-5-turbo"
 # Pinned so a parent session's [1m] context-variant suffix cannot leak into the model id.
-ANTHROPIC_MODEL="glm-5.3"
+ANTHROPIC_MODEL="$_pm"
 CLAUDE_CODE_AUTO_COMPACT_WINDOW="1048576"
 PRESET
   chmod 600 "$1"
@@ -107,8 +109,8 @@ if [ "$INIT_EP" = 1 ]; then
   if [ -f "$_ep0" ]; then
     ok "glm       endpoint preset already present at $_ep0"
   else
-    _write_preset "$_ep0"
-    ok "glm       endpoint preset created at $_ep0"
+    if _write_preset "$_ep0"; then ok "glm       endpoint preset created at $_ep0"
+    else bad "glm       endpoint preset NOT written (see the quorum-models error above)"; fi
   fi
   echo
 fi
@@ -339,10 +341,16 @@ if wants glm; then
     # every call site was not, and four of seven sites never got one. `--config <(...)` has
     # curl read the header from a /dev/fd pipe instead: no file exists, so nothing can be
     # stranded by a signal. See tests/test-key-never-on-disk.sh.
+    _gm=$("$_qm" get glm consult model) || _gm=""
+    case "$_gm" in
+      ''|*[!A-Za-z0-9._:/-]*)
+        echo "quorum-auth: the glm model pin is unusable, so the key cannot be tested. Run: quorum-models" >&2
+        exit 1 ;;
+    esac
     body=$(curl -sS -m 20 https://api.z.ai/api/anthropic/v1/messages \
       -H @<(printf 'Authorization: Bearer %s\n' "$Z_AI_API_KEY") \
       -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
-      -d '{"model":"glm-5.3","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}' 2>/dev/null)
+      -d '{"model":"'"$_gm"'","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}' 2>/dev/null)
     # Classify on the BODY, not the exit code. (This comment used to say z.ai returns
     # failures inside HTTP 200; docs/field-notes.md measures 400/401. The classifier was
     # always right, the explanation was not.)
@@ -358,8 +366,7 @@ if wants glm; then
         bad "glm       no endpoint preset — verify and delegate tiers will fail"
         todo "quorum-auth glm --init-endpoint"
         note "consult works without it; only the tiers that run Claude Code need it"
-        if [ "$FIX" = 1 ]; then
-          _write_preset "$_ep"
+        if [ "$FIX" = 1 ] && _write_preset "$_ep"; then
           printf '        \033[32mcreated\033[0m %s\n' "$_ep"
           # The gap is closed now. Without this the status was computed before the write
           # and never revisited, so the documented success path rendered in red, named

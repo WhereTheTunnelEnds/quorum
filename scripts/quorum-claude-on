@@ -9,14 +9,14 @@
 #
 #   ANTHROPIC_BASE_URL="https://api.z.ai/api/anthropic"
 #   ANTHROPIC_AUTH_TOKEN="$Z_AI_API_KEY"       # read from your environment; never hardcode
-#   ANTHROPIC_DEFAULT_OPUS_MODEL="glm-5.3"
-#   ANTHROPIC_DEFAULT_SONNET_MODEL="glm-5.3"
+#   ANTHROPIC_DEFAULT_OPUS_MODEL="glm-5.4"
+#   ANTHROPIC_DEFAULT_SONNET_MODEL="glm-5.4"
 #   ANTHROPIC_DEFAULT_HAIKU_MODEL="glm-5-turbo"
-#   ANTHROPIC_MODEL="glm-5.3"                  # pin it — see below
+#   ANTHROPIC_MODEL="glm-5.4"                  # pin it — see below
 #   CLAUDE_CODE_AUTO_COMPACT_WINDOW="1048576"  # if the endpoint has a bigger window
 #
 # PIN ANTHROPIC_MODEL. Without it, a parent session running a [1m] context variant leaks
-# that suffix through the alias mapping, and the upstream model id becomes "glm-5.3[1m]".
+# that suffix through the alias mapping, and the upstream model id becomes "glm-5.4[1m]".
 # Measured: harmless via this path (the request still succeeds), but a bare model id is
 # deterministic and that exact suffix IS fatal on a direct API call — see docs/field-notes.md.
 #

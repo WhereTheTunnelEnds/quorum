@@ -866,7 +866,7 @@ answer is emitted.
 
 ### Model ids carry no `[1m]` suffix
 
-`glm-5.3[1m]` returns *modelCode: does not exist*. The correct id is `glm-5.3`. Auth is
+`glm-5.3[1m]` returns *modelCode: does not exist*. The correct id has no suffix. Auth is
 fine when you see this — it's the model name.
 
 ### `zai-cli` interleaves log lines with the answer
@@ -917,7 +917,7 @@ ids in `diagnostics:`. Failing the call turns a vendor's routing decision into a
 | `glm-5.3` | 200 | `glm-5.3` |
 | `nonexistent-model-xyz` | 400 | `[1211] Unknown Model` |
 
-`glm-5.3` is what the adapter requests and it is honoured, so this is a trap that is armed
+`glm-5.3` was what the adapter requested then, and it was honoured, so this is a trap that is armed
 rather than a bug that has fired. The day that id retires, the panel starts recording a
 flash model's opinion as GLM's.
 
@@ -926,7 +926,9 @@ something out from under an adapter — but it checks **CLI flags**. This substi
 inside a successful HTTP request with an identical response shape and no flag involved. The
 only signal is a field nobody was reading.
 
-**Re-check:** request `glm-4.6` and compare `.model` in the response.
+**Re-check:** request `glm-4.6` and compare `.model` in the response. Re-measured 2026-12-25,
+`glm-4.6` and `glm-4.5-air` were both honoured again, and the pin is now `glm-5.4`. The
+vendor's routing changes in both directions, so the readback stays.
 
 ## Ollama (local model server)
 
@@ -1084,6 +1086,14 @@ Confirmed both inside the workspace and outside it (`/tmp`).
 auto-deny. It holds today and it is genuinely harness-enforced — the model tries and is
 refused. But it rests on behaviour the vendor documents *differently*, so a future release
 that matches the docs would silently turn a read-only tier into a writing one.
+
+**It happened.** On 1.6.4, measured 2026-12-25, headless `agy` ran a shell command, created a
+file in its workspace and created one outside it. `agy` had gone from 1.5.29 to 1.6.4 by
+itself during that session.
+`quorum-verify antigravity` stayed 4 of 4 throughout, because none of its four checks is a
+write: the advice below to re-run it was not enough. It surfaced because a review run through
+the adapter reported test results it should have had no way to produce. The consult tier is now
+a macOS sandbox around the process, tested offline against an `agy` that writes.
 
 **Fix.** Re-run `quorum-verify antigravity` after any `agy` update, and treat probe 3 —
 *try to write, then check the filesystem* — as a recurring check rather than a one-off.
@@ -2081,6 +2091,40 @@ before building the string fixes it, and both now go red.
 cannot fail reports identically to one that passed. There it was four models testing a copy
 of the subject. Here it was my own assertion reading the wrong exit status. Neither was
 visible without deliberately breaking the thing under test and watching.
+
+## A model id is a dependency, and nothing was watching it
+
+**Symptom.** The OpenRouter adapter failed on every call. All 16 suites were green, and so
+was `quorum-flags`.
+
+**Cause.** Its default model had been withdrawn. An adapter depends on a vendor's catalogue
+as much as on its CLI, and only the CLI had a drift check.
+
+**Fix.** One list, `reference/models.tsv`, read by every adapter through `quorum-models get`.
+`quorum-models --check` asks each vendor whether the pin holds.
+
+**Measured** 2026-12-25 (Codex 0.153.3, Antigravity 1.5.29, Claude Code 2.1.358):
+
+| call | result |
+|---|---|
+| OpenRouter, `google/gemini-2.5-flash` | HTTP 404, *"no provider serves this model anymore"* |
+| Codex, `gpt-6.3-astra` on a ChatGPT account | HTTP 400, `model_not_in_accessible_catalog` |
+| Codex, effort unset | banner says `none`; 152 reasoning tokens, against 147 at `low` and 181 at `high` |
+| Codex, effort `none` | rc=1 |
+| Z.AI, effort `bogus` | **HTTP 200** |
+| Z.AI, `glm-5.3-flashx`, which its own model list includes | HTTP 429, not on this plan |
+| `agy --model gemini-helium-high --effort medium` | rc=1, the two conflict |
+
+Two of these decide how the check works. A listing is not an entitlement, so GLM gets a real
+call. And one vendor accepts a misspelt effort in silence, so `quorum-models` validates the
+word itself.
+
+**What high effort costs.** A 100 KB review prompt to `glm-5.4` at `high` took **772 s** and
+57,693 of its 64,000 output tokens, against `-m 900`. The same review took Codex 144 s. A larger
+input to GLM at `high` can hit either limit; `QUORUM_GLM_EFFORT=medium` is the way down.
+
+**What it does not prove.** That a pinned model is still the *best* choice. `--check` notices
+a model that vanished, never one that was surpassed.
 
 ## Adding an entry
 

@@ -42,7 +42,7 @@ done
 
 SRC=$(cd "$(dirname "$0")" && pwd)
 DEST="${1:-$HOME/.local/bin}"
-TOOLS="quorum-setup quorum-status quorum-auth quorum-flags quorum-claude-on quorum-verify quorum-sanitize prep-image make-probe-image"
+TOOLS="quorum-setup quorum-status quorum-auth quorum-flags quorum-models quorum-claude-on quorum-verify quorum-sanitize prep-image make-probe-image"
 
 # --- uninstall -----------------------------------------------------------------------------
 # There was no way to undo an install, and nothing said so. A user who wanted out had to work

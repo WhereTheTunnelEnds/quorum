@@ -13,7 +13,7 @@
 #   quorum-claude-on   8 calls    make-probe-image   1 call
 #   quorum-setup       0          quorum-auth        0        quorum-verify  0
 #
-# Six of nine. The three with zero all make live network calls, so they cannot run in an
+# Six of nine then; seven of ten since quorum-models arrived. The three with zero all make live network calls, so they cannot run in an
 # offline suite -- a real constraint, not neglect. quorum-setup is genuinely driven by
 # tests/drive-setup.exp under a pty, which this loop excludes because it is .exp and costs
 # quota. quorum-verify is copied into a sandbox by test-diagnostics-sanitized.sh and read,
@@ -42,7 +42,7 @@ check() { # check <description> <condition-result>
 
 # The measured expectation. Change these ONLY with a fresh measurement, never to make the
 # test pass -- a list edited to match reality it did not verify is the thing this replaces.
-EXPECT_RUN="quorum-status quorum-flags quorum-claude-on quorum-sanitize prep-image make-probe-image"
+EXPECT_RUN="quorum-status quorum-models quorum-flags quorum-claude-on quorum-sanitize prep-image make-probe-image"
 EXPECT_NOT_RUN="quorum-setup quorum-auth quorum-verify"
 
 echo "installed commands: executed by the suite, or only read?"
@@ -98,8 +98,8 @@ done
 # be inferred from the rows above.
 ran=0; for t in $TOOLS; do was_run "$t" && ran=$((ran+1)); done
 total=$(echo "$TOOLS" | wc -w | tr -d ' ')
-check "executed $ran of $total installed commands (expected 6 of 9)" \
-  "$([ "$ran" = 6 ] && [ "$total" = 9 ] && echo 0 || echo 1)"
+check "executed $ran of $total installed commands (expected 7 of 10)" \
+  "$([ "$ran" = 7 ] && [ "$total" = 10 ] && echo 0 || echo 1)"
 
 echo
 printf '%d passed, %d failed\n' "$pass" "$fail"

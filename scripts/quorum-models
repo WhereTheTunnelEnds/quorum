@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# quorum-models — which model each adapter runs, how hard it thinks, and whether it still exists.
+#
+#   quorum-models                                  # print the table, overrides applied
+#   quorum-models get <provider> <tier> model      # one value, for an adapter to use
+#   quorum-models get <provider> <tier> effort
+#   quorum-models --check                          # ask each vendor whether the pin still holds
+#
+# The list is reference/models.tsv. Override without editing it:
+#   QUORUM_<PROVIDER>_MODEL, QUORUM_<PROVIDER>_EFFORT   (claude-alt -> CLAUDE_ALT)
+#
+# --check costs one tiny GLM call. Codex, Antigravity and OpenRouter are free listings.
+# Exit status: 0 every checked pin holds; 1 one is gone, or nothing was checked; 2 bad usage.
+
+# Why this exists: a model id is an assumption about someone else's catalogue, exactly as a flag
+# is an assumption about someone else's CLI. quorum-flags watches the second. Nothing watched
+# the first, and on 2026-12-25 the OpenRouter default had been withdrawn (HTTP 404 on every
+# call) with every suite in this repo green.
+
+set -uo pipefail
+
+_src="$0"
+while [ -L "$_src" ]; do
+  _d=$(cd -P "$(dirname "$_src")" && pwd); _src=$(readlink "$_src")
+  case "$_src" in /*) ;; *) _src="$_d/$_src" ;; esac
+done
+ROOT=$(cd -P "$(dirname "$_src")/.." && pwd)
+TABLE="$ROOT/reference/models.tsv"
+
+die() { printf 'quorum-models: %s\n' "$1" >&2; exit 2; }
+[ -r "$TABLE" ] || die "cannot read $TABLE"
+
+# Prints "model<TAB>effort" for a provider and tier, overrides applied.
+#
+# The effort word is validated HERE because one vendor will not do it: measured 2026-12-25,
+# Z.AI answers HTTP 200 to effort "bogus". Codex, agy and OpenRouter all reject it. A typo that
+# is silently ignored reads as "high effort made no difference".
+resolve() {
+  local p t m e key var
+  # Tabs become \037 first: tab is IFS whitespace, so `read` would collapse a blank cell and
+  # shift the effort into the model. Caught with an _EFFORT override set, which hid the gap.
+  while IFS=$'\037' read -r p t m e; do
+    [ "$p" = "$1" ] && [ "$t" = "$2" ] || continue
+    key=$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')
+    var="QUORUM_${key}_MODEL";  m="${!var:-$m}"
+    var="QUORUM_${key}_EFFORT"; e="${!var:-$e}"
+    [ -n "$m" ] || die "the model for $1/$2 is blank in $TABLE"
+    case "$e" in
+      low|medium|high|xhigh|max) ;;
+      *) die "effort '$e' for $1/$2 is not one of: low medium high xhigh max" ;;
+    esac
+    printf '%s\t%s\n' "$m" "$e"
+    return 0
+  done < <(tr '\t' '\037' < "$TABLE")
+  die "no model listed for provider '$1', tier '$2' (see $TABLE)"
+}
+
+rows() { grep -vE '^(#|[[:space:]]*$)' "$TABLE"; }
+
+# macOS has no timeout(1) without coreutils, and `agy models` was measured hanging when signed
+# out. perl is already a Quorum prerequisite (quorum-sanitize), so its alarm is always there.
+bounded() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@" </dev/null 2>/dev/null; }
+
+# Vendor text goes through the one sanitizer: C1 controls repaint a terminal too, and a plain
+# `tr` on the C0 range leaves them in.
+clean() { "$ROOT/scripts/quorum-sanitize" | tr '\n' ' ' | cut -c1-160; }
+
+present=0; gone=0; skipped=""
+P() { printf '  \033[32mOK\033[0m       %-12s %s\n' "$1" "$2"; present=$((present+1)); }
+F() { printf '  \033[31m%s\033[0m  %-12s %s\n' "$1" "$2" "$3"; gone=$((gone+1)); }
+S() { skipped="${skipped}  NOT CHECKED  $(printf '%-12s' "$1") $2"$'\n'; }
+
+listed() { # listed <provider> <model> <newline-separated ids>
+  # Whole-line and fixed-string: `gpt-6-astra-mini` is not evidence that `gpt-6-astra` exists.
+  if [ -z "$3" ]; then S "$1" "$2 — no usable model list came back"
+  # A here-string, not a pipe: grep -q stops at the first match, and under pipefail the
+  # writer's SIGPIPE then turned a match early in a long list into GONE.
+  elif grep -qxF -- "$2" <<< "$3"; then P "$1" "$2"
+  else F "GONE   " "$1" "$2 — not in the vendor's live list"; fi
+}
+
+check_one() { # check_one <provider> <model> <effort>
+  local raw ids="" body got exp code
+  case "$1" in
+    codex)
+      raw=$(bounded 60 codex debug models) \
+        && ids=$(printf '%s' "$raw" | jq -r '.models[]?.slug // empty' 2>/dev/null)
+      listed codex "$2" "$ids" ;;
+    antigravity)
+      # agy lists one id per effort (gemini-helium-high), and takes the base id with --effort.
+      # Its exit status is checked first: a failed call prints words that are not model ids.
+      raw=$(bounded 60 agy models) && ids=$(printf '%s\n' "$raw" | cut -f1 | grep -v ' ')
+      listed antigravity "$2-$3" "$ids" ;;
+    openrouter)
+      body=$(curl -sS -m 60 https://openrouter.ai/api/v1/models 2>/dev/null)
+      ids=$(printf '%s' "$body" | jq -r '.data[]?.id // empty' 2>/dev/null)
+      listed openrouter "$2" "$ids"
+      exp=$(printf '%s' "$body" | jq -r --arg m "$2" '.data[]?|select(.id==$m)|.expiration_date // empty' 2>/dev/null | clean)
+      [ -z "$exp" ] || printf '           %-12s expires %s — choose a replacement before then\n' "" "$exp" ;;
+    glm)
+      # A real call, not the listing. Measured: the listing includes ids this plan refuses
+      # (HTTP 429, "does not yet include access"), and Z.AI has answered a retired id with a
+      # smaller model at HTTP 200. Only .model in a reply settles either question.
+      [ -n "${Z_AI_API_KEY:-}" ] || { S glm "$2 — Z_AI_API_KEY is not set"; return; }
+      body=$(jq -n --arg m "$2" '{model:$m, max_tokens:16, messages:[{role:"user",content:"hi"}]}' \
+        | curl -sS -m 60 https://api.z.ai/api/anthropic/v1/messages \
+            -H @<(printf 'Authorization: Bearer %s\n' "$Z_AI_API_KEY") \
+            -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' -d @- 2>/dev/null)
+      got=$(printf '%s' "$body" | jq -r '.model // empty' 2>/dev/null)
+      exp=$(printf '%s' "$body" | jq -r '.error.message // empty' 2>/dev/null | clean)
+      # The code is in .error.code, in brackets inside the message, or both, by endpoint.
+      code=$(printf '%s' "$body" | jq -r '"\(.error.code // "") \(.error.message // "")"' 2>/dev/null)
+      if [ "$got" = "$2" ]; then P glm "$2"
+      elif [ -n "$got" ]; then F "SWAPPED" glm "$2 — answered by $(printf '%s' "$got" | clean)"
+      else
+        # 1211 and 1214 are Z.AI's unknown-model codes, 1311 its not-on-your-plan code. Anything
+        # else (rate limit, bad key, outage) says nothing about the model.
+        case "$code" in
+          *1211*|*1214*|*1311*) F "GONE   " glm "$2 — $exp" ;;
+          *) S glm "$2 — ${exp:-no response from api.z.ai}" ;;
+        esac
+      fi ;;
+    claude-alt) S claude-alt "$2 — would spend that subscription's quota; quorum-verify claude-alt tries the consult pin" ;;
+    *) S "$1" "$2 — no live check is written for this provider" ;;
+  esac
+}
+
+case "${1:-}" in
+  get)
+    [ $# -eq 4 ] || die "usage: quorum-models get <provider> <tier> <model|effort>"
+    case "$4" in model|effort) ;; *) die "unknown field '$4' (model or effort)" ;; esac
+    pair=$(resolve "$2" "$3") || exit 2
+    case "$4" in model) printf '%s\n' "${pair%%$'\t'*}" ;; effort) printf '%s\n' "${pair##*$'\t'}" ;; esac ;;
+
+  ''|--list)
+    printf '%-12s %-9s %-28s %s\n' provider tier model effort
+    while IFS=$'\t' read -r p t _; do
+      pair=$(resolve "$p" "$t") || exit 2
+      # Say when the value came from the environment. An override set months ago looks exactly
+      # like the shipped pin otherwise, and editing the table then appears to do nothing.
+      key=QUORUM_$(printf '%s' "$p" | tr 'a-z-' 'A-Z_'); note=""
+      for v in "${key}_MODEL" "${key}_EFFORT"; do [ -z "${!v:-}" ] || note="$note  <- $v"; done
+      printf '%-12s %-9s %-28s %s%s\n' "$p" "$t" "${pair%%$'\t'*}" "${pair##*$'\t'}" "$note"
+    done < <(rows) ;;
+
+  --check)
+    echo "Checking that every model our adapters name is still served."
+    echo
+    # One check per distinct provider/model, not per tier: three codex tiers share one id.
+    # agy is the exception that needs the effort, and it has a single tier.
+    pins=$(while IFS=$'\t' read -r p t _; do
+             pair=$(resolve "$p" "$t") || exit 2
+             printf '%s\t%s\n' "$p" "$pair"
+           done < <(rows)) || exit 2
+    while IFS=$'\t' read -r p m e; do check_one "$p" "$m" "$e"; done \
+      < <(printf '%s\n' "$pins" | awk -F'\t' '!seen[$1 FS $2]++')
+    [ -z "$skipped" ] || printf '\n%s' "$skipped"
+    printf '\n%d served, %d gone or swapped\n' "$present" "$gone"
+    if [ $((present + gone)) -eq 0 ]; then
+      echo "quorum-models: no pins were checked. This is not a pass." >&2
+      exit 1
+    fi
+    [ "$gone" -eq 0 ] || {
+      echo
+      echo "Edit reference/models.tsv, or set QUORUM_<PROVIDER>_MODEL until you do."
+      exit 1
+    } ;;
+
+  -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown argument '$1' (try --help)" ;;
+esac

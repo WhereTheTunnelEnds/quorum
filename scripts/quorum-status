@@ -32,12 +32,9 @@ It makes a REAL call wherever a real call is the only evidence: GLM gets an API 
 Ollama gets an /api/tags fetch, OpenRouter a /api/v1/key fetch (free — no model
 call), Claude gets a credential check.
 
-For copilot and agy it checks that the command EXISTS. That is a presence check, not
-# an auth check. codex is different — it gets a real `codex login status` call, so a stub
-# answering only --version reports "not logged in" rather than OK. Measured.
-an auth check — a stub answering only --version reports OK here while `quorum-auth` correctly
-says "not logged in". Use quorum-auth for authentication and quorum-verify for "does it
-actually work".
+For copilot and agy it checks only that the command EXISTS, so they show ?? and never OK:
+proving access costs a model call. Use quorum-auth for authentication and quorum-verify for
+"does it actually work".
 
 What it never does is infer ABSENCE from a missing binary: GLM ships no `glm` command at all.
 See docs/field-notes.md.
@@ -141,8 +138,10 @@ else
 fi
 
 # --- Copilot --------------------------------------------------------------------
+# ?? and not OK. Measured 2026-12-25: this row was green while every copilot call failed with
+# "Access denied by policy settings". A binary on PATH says nothing about access.
 if command -v copilot >/dev/null 2>&1; then
-  ok copilot "$(copilot --version 2>&1 | head -1)"
+  warn copilot "installed ($(copilot --version 2>&1 | head -1)), access NOT tested  ->  quorum-auth copilot"
 else
   bad copilot "not installed"
 fi
@@ -166,11 +165,14 @@ else
   # `--config <(...)` removes the file, so there is nothing to strand and no rule to
   # remember. curl reads the header from a /dev/fd pipe. tests/test-key-never-on-disk.sh
   # enforces this everywhere and is the gate that the old convention never had.
+  # An unusable pin still leaves the KEY worth checking, which is what this row reports.
+  glm_model=$("$(cd -P "$(dirname "$_qsrc")" && pwd)/quorum-models" get glm consult model) || glm_model=""
+  case "$glm_model" in ''|*[!A-Za-z0-9._:/-]*) glm_model=invalid-pin ;; esac
   body=$(curl -sS -m 20 https://api.z.ai/api/anthropic/v1/messages \
     -H @<(printf 'Authorization: Bearer %s\n' "$Z_AI_API_KEY") \
     -H "anthropic-version: 2023-06-01" \
     -H "content-type: application/json" \
-    -d '{"model":"glm-5.3","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}' 2>/dev/null)
+    -d '{"model":"'"$glm_model"'","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}' 2>/dev/null)
   # Classify on the BODY, not the exit code. (The comment here used to say failures arrive
   # inside HTTP 200; docs/field-notes.md measures 400/401. The classifier was always right,
   # the explanation was not -- and it is the same wrong sentence this repo removed from five
@@ -188,6 +190,7 @@ else
     bad glm "no response from api.z.ai — network, DNS, proxy or timeout, NOT your key"
   else
     msg=$(printf '%s' "$body" | jq -r '.error.message // empty' 2>/dev/null || true)
+    [ "$glm_model" != invalid-pin ] || msg="the glm model pin is unusable, NOT your key  ->  run: quorum-models"
     [ -n "$msg" ] || msg="unrecognised response from api.z.ai (not valid JSON, or an unknown shape)"
     bad glm "$msg"
   fi
@@ -277,7 +280,7 @@ fi
 # The binary is `agy`, NOT `antigravity`. Presence only: probing auth costs a model call,
 # which does not belong in a status command. Use quorum-auth for that.
 if command -v agy >/dev/null 2>&1; then
-  ok agy "installed ($(agy --version 2>/dev/null | head -1))  ->  quorum-auth agy"
+  warn agy "installed ($(agy --version 2>/dev/null | head -1)), access NOT tested  ->  quorum-auth agy"
 elif [ -x "$HOME/.local/bin/agy" ]; then
   bad agy "installed but NOT on PATH here  ->  add ~/.local/bin in $QUORUM_ENVFILE_SHORT"
 else

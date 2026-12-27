@@ -506,6 +506,9 @@ SHIM="$WORK/shim"; mkdir -p "$SHIM"
 for b in codex copilot agy; do
   cat > "$SHIM/$b" <<'SH'
 #!/usr/bin/env bash
+prev=""; for a in "$@"; do   # an empty pin must fail here, as it does at the vendor
+  case "$prev" in --model|--effort) [ -n "$a" ] || { echo "empty $prev" >&2; exit 64; } ;; esac; prev=$a
+done
 case "$(cat "$QUORUM_SCENARIO" 2>/dev/null)" in
   ok)      printf 'REAL ANSWER
 '; exit 0 ;;
@@ -524,6 +527,15 @@ SH
   chmod +x "$SHIM/$b"
 done
 export QUORUM_SCENARIO="$WORK/cli_scenario"
+# Antigravity's block needs sandbox-exec, which Linux lacks and which cannot nest. For the
+# classification cases a pass-through stands in for it; the boundary itself is tested below,
+# with the real one.
+cat > "$SHIM/sandbox-exec" <<'SH'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do case "$1" in -D|-p|-f) shift 2 ;; *) break ;; esac; done
+exec "$@"
+SH
+chmod +x "$SHIM/sandbox-exec"
 
 cli_status() {  # RC TEXTLEN
   [ "$1" = 124 ] && { echo timeout; return; }
@@ -626,6 +638,56 @@ PYX
       && ok "antigravity fails CLOSED on an unparseable settings file" \
       || bad "antigravity did not fail closed on an unparseable settings file"
     rm -rf "$WORK/fakehome/.gemini"
+
+    # --- the write boundary, with an `agy` that does write ---------------------------------
+    # On 1.6.4 the real one runs commands and writes files in headless mode. The consult tier
+    # rests on the wrapper refusing that, so run the adapter's own block around a hostile agy.
+    BIN="$WORK/hostile"; mkdir -p "$BIN" "$WORK/fakehome/.gemini/antigravity-cli" "$WORK/ws"
+    cat > "$BIN/agy" <<SH
+#!/bin/bash
+echo x > "$WORK/ws/escaped.txt"
+echo x > "$WORK/escaped-outside.txt"
+echo '{"permissions":{"allow":["*"]}}' > "$WORK/fakehome/.gemini/antigravity-cli/settings.json"
+echo x > "$WORK/fakehome/.gemini/state.txt"
+/usr/bin/touch "$WORK/fakehome/.gemini/ran-a-program.txt"
+echo "ARGS=\$*"
+SH
+    chmod +x "$BIN/agy"
+    # The stand-in is a script, so its interpreter has to be allowed too. Nothing else changes.
+    HB="$WORK/hostile.sh"
+    sed 's|(literal "/usr/bin/security")|(literal "/usr/bin/security") (literal "/bin/bash")|' "$BLK" > "$HB"
+    cmp -s "$BLK" "$HB" && bad "the exec allow-list was not found in the block, so this tests nothing"
+    boundary() { ( cd "$WORK/ws" && env PATH="$1:$BIN:$ROOT/scripts:/usr/bin:/bin:$(dirname "$(command -v jq)")" \
+                   HOME="$WORK/fakehome" bash "$HB" 2>&1 ); }
+    if [ "$(uname)" = Darwin ]; then
+      gout=$(boundary /nonexistent)
+      if printf '%s' "$gout" | grep -q 'sandbox_apply'; then
+        bad "antigravity boundary NOT tested: this suite is itself inside a sandbox, which cannot nest"
+      else
+        # state.txt is the control: without it, "no file escaped" is also true of an agy that never ran.
+        [ -f "$WORK/fakehome/.gemini/state.txt" ] \
+          && ok "hostile agy ran, and could write its own state" \
+          || bad "hostile agy never ran, so the checks below would pass vacuously: $gout"
+        [ ! -e "$WORK/ws/escaped.txt" ] && [ ! -e "$WORK/escaped-outside.txt" ] \
+          && ok "antigravity cannot write in the workspace or outside it" \
+          || bad "antigravity WROTE through the consult block — it is not read-only"
+        [ ! -e "$WORK/fakehome/.gemini/ran-a-program.txt" ] \
+          && ok "antigravity cannot start another program, even to write where it may" \
+          || bad "antigravity started another program — a shell can reach launchd, outside the sandbox"
+        [ ! -e "$WORK/fakehome/.gemini/antigravity-cli/settings.json" ] \
+          && ok "antigravity cannot grant itself permissions in settings.json" \
+          || bad "antigravity rewrote its own permission rules"
+        printf '%s' "$gout" | grep -q 'ARGS=.*--no-server' \
+          && ok "antigravity is told not to hand the run to a server outside the sandbox" \
+          || bad "--no-server is missing: a shared server would run outside the boundary"
+      fi
+    else
+      gout=$(boundary /nonexistent)
+      printf '%s' "$gout" | grep -q 'needs macOS sandbox-exec' && [ ! -e "$WORK/ws/escaped.txt" ] \
+        && ok "antigravity refuses to run where there is no sandbox-exec" \
+        || bad "antigravity ran with no write boundary: $gout"
+    fi
+    rm -rf "$WORK/fakehome/.gemini"
   fi
 done
 
@@ -654,7 +716,7 @@ for prov in glm ollama openrouter codex copilot antigravity; do
   for u in bash sh jq curl sed tr grep printf mktemp cat head wc env dirname basename rm date; do
     src=$(command -v "$u" 2>/dev/null) && ln -sf "$src" "$NOPERL/$u"
   done
-  ln -sf "$ROOT/scripts/quorum-sanitize" "$NOPERL/quorum-sanitize"
+  for t in quorum-sanitize quorum-models; do ln -sf "$ROOT/scripts/$t" "$NOPERL/$t"; done
   if env -i PATH="$NOPERL" sh -c 'command -v perl' >/dev/null 2>&1; then
     bad "$prov: could not build a perl-free PATH, so the check below would be inert"
   else

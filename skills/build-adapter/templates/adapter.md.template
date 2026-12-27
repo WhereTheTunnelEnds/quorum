@@ -69,6 +69,12 @@ servers do not, and inventing one is worse than omitting it.>
 **Never run this in the user's working tree.**
 
 ```bash
+# Model and effort come from reference/models.tsv; add one row per tier this adapter offers.
+#   MODEL=$(quorum-models get <provider> delegate model)
+#   EFFORT=$(quorum-models get <provider> delegate effort)
+# Measure that the vendor HONOURS the effort value: Z.AI answers HTTP 200 to a misspelt one.
+# If you uncomment these, add quorum-models to a `for _q_need in` guard above them.
+#
 # A unique name per delegation. `$TASK_SLUG` was referenced here and defined NOWHERE in the
 # repo -- measured, it is the only occurrence of the name -- so it expanded to empty and
 # every delegation resolved to the same branch and the same path. Two concurrent

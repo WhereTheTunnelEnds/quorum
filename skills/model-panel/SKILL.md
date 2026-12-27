@@ -57,7 +57,7 @@ failure modes each one avoids are in each agent's own file.
 # is worse: the provider never runs and the diff is clean, which reads as "no changes needed".
 #
 # Refuse instead. A missing prerequisite must never be renderable as an ordinary result.
-for _q_need in quorum-sanitize; do
+for _q_need in quorum-sanitize quorum-models; do
   command -v "$_q_need" >/dev/null 2>&1 || {
     echo "status: error — $_q_need is not on PATH."
     echo "Run scripts/install.sh from the Quorum repo, then retry."
@@ -74,8 +74,15 @@ printf . | quorum-sanitize >/dev/null 2>&1 || {
   exit 1
 }
 
+# Every model and effort comes from `quorum-models`; run it bare to see the table. An
+# unpinned Codex run was measured behaving as effort `low`, the least it offers.
+CODEX_MODEL=$(quorum-models get codex consult model) && CODEX_EFFORT=$(quorum-models get codex consult effort) \
+  && GLM_MODEL=$(quorum-models get glm consult model) && GLM_EFFORT=$(quorum-models get glm consult effort) \
+  || { echo "status: error — no usable model pin. Run: quorum-models"; exit 1; }
+
 # CODEX — must run inside a git repo, or pass --skip-git-repo-check
-echo "$Q" | codex exec --sandbox read-only --skip-git-repo-check - | quorum-sanitize
+echo "$Q" | codex exec --model "$CODEX_MODEL" \
+  -c model_reasoning_effort="$CODEX_EFFORT" --sandbox read-only --skip-git-repo-check - | quorum-sanitize
 
 # COPILOT
 copilot -p "$Q" --plan -s --no-ask-user --allow-tool "read" --allow-tool 'shell(git)' \
@@ -96,8 +103,8 @@ copilot -p "$Q" --plan -s --no-ask-user --allow-tool "read" --allow-tool 'shell(
 PROMPT=$(mktemp); REQ=$(mktemp); BODY=$(mktemp)
 trap 'rm -f "$PROMPT" "$REQ" "$BODY"' EXIT INT TERM HUP
 printf '%s' "$Q" > "$PROMPT"
-jq -n --rawfile q "$PROMPT" \
-  '{model:"glm-5.3",max_tokens:64000,messages:[{role:"user",content:$q}]}' > "$REQ"
+jq -n --rawfile q "$PROMPT" --arg m "$GLM_MODEL" --arg e "$GLM_EFFORT" \
+  '{model:$m,max_tokens:64000,output_config:{effort:$e},messages:[{role:"user",content:$q}]}' > "$REQ"
 # The key goes on NEITHER the command line nor the disk. With
 # -H "Authorization: Bearer $KEY" it sits in argv, where `ps auxww` shows it to every
 # process running as you for the whole life of the call. The chmod 600 header file that
@@ -152,7 +159,8 @@ verify mode when a claim is runnable.
 ## Observed Provider Characteristics
 
 From real use; update as evidence accumulates. Yours may differ — these are observations,
-not benchmarks.
+not benchmarks. They were made on the models each adapter ran before the 2026-12-25 pins
+(GLM 5.3, and Codex and Antigravity at their defaults), so weigh them as history.
 
 - **GLM** — the most epistemically careful of the panel. Spontaneously tags its own
   inferences (*"this is inferred, not a datasheet number — verify"*), and so far every such
@@ -177,6 +185,13 @@ not benchmarks.
   opinion wearing two names. It is also the only metered panelist, so name a model
   deliberately rather than defaulting.
 
+## Choosing models
+
+Panelists run the pins in `reference/models.tsv` at high effort. To put a different model on
+one question, tell that adapter to export `QUORUM_<PROVIDER>_MODEL` (and `_EFFORT`) before
+its block. After any provider update, `quorum-models --check` says whether each pin is still
+served; a withdrawn model otherwise shows up as a panelist that fails every time.
+
 ## Workflow
 
 1. **Frame one precise question.** Every consultant gets the *same* wording. Different
@@ -194,14 +209,14 @@ not benchmarks.
    |---|---|---|
    | `codex-agent` | `--sandbox read-only` (OS-level) | name paths; it reads the repo |
    | `copilot-agent` | `--plan` (harness blocks edits) | name paths; adds GitHub context |
-   | `antigravity-agent` | headless permission auto-deny — **not** `--sandbox`, which does nothing | name paths; it reads the repo |
+   | `antigravity-agent` | macOS sandbox around `agy` (OS-level) — **not** its own `--sandbox`; unavailable on Linux | name paths; it opens files but cannot search |
    | `glm-agent` | no machine access at all | **inline file contents** |
    | `ollama-agent` | no machine access at all | **inline file contents** |
-| `openrouter-agent` | no machine access at all — no server-side tool loop | **inline file contents** |
+   | `openrouter-agent` | no machine access at all — no server-side tool loop | **inline file contents** |
 
-   Do not assume a flag name implies enforcement. For Antigravity the read-only guarantee
-   comes from `-p` auto-denying permissions it cannot prompt for, and its adapter refuses
-   to run if a global allow-rule would override that.
+   Do not assume a flag name implies enforcement. Antigravity's own
+   headless refusal was real on 1.1.21 and gone on 1.6.4, so its adapter now wraps the
+   whole process in an OS sandbox, and refuses to run where there is none.
 
    **When a claim is checkable, ask for verify mode instead.** If the disagreement turns
    on "does this actually fail?" or "what does this really output?", a panelist that ran
@@ -212,7 +227,9 @@ not benchmarks.
 3. **Form your own answer independently.** Do this *before* reading theirs, and say so.
    Reading first anchors you, and an anchored fourth opinion is not a fourth opinion.
 
-4. **Synthesize.** Report in this order:
+4. **Synthesize.** Name the model behind each position, from the envelope's `model:` line:
+   "Codex" is a harness, and the opinion belongs to whichever model it ran. Report in this
+   order:
 
    - **Consensus** — what all four agree on. Treat as solid.
    - **Split** — where they diverge, with each position attributed by name. This is the

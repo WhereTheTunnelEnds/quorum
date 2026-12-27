@@ -64,7 +64,7 @@ _glm_call() {  # $1 = model id, $2 = prompt file
 }
 
 probe_consult() {
-  _glm_call "glm-5.3" "$1"
+  _glm_call "$("$HERE/scripts/quorum-models" get glm consult model)" "$1"
 }
 
 # Documented failure: a bad model id, which the server answers with HTTP 400 while curl
@@ -76,7 +76,7 @@ probe_consult() {
 # same 401, and only the jq pipe on one side made them look different. A probe that passes
 # when the provider is unusable is worse than no probe.
 probe_broken() {
-  _glm_call "glm-5.3[1m]" "$1"
+  _glm_call "$("$HERE/scripts/quorum-models" get glm consult model)[1m]" "$1"
 }
 
 EXPECT_BROKEN_DESC="HTTP 400, error object in the body (code 1214); curl still exits 0, so without %{http_code} only the body discriminates"

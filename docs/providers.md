@@ -37,6 +37,15 @@ from a row in this table alone.
 | **OpenCode** | `opencode` (installs to `~/.opencode/bin`, not on PATH by default) | `curl -fsSL https://opencode.ai/install \| bash` | `opencode auth login` — **Anthropic is API-key only** | **probed — no adapter** |
 | **Gemini CLI** | `gemini` | — | — | **retired** |
 
+## Which model each one runs
+
+`reference/models.tsv` is the list, `quorum-models` prints it, and `quorum-models --check`
+asks each vendor whether it still holds. Two providers have no row:
+
+- **Copilot** — every call was refused by policy when the list was made (2026-12-25), so
+  nothing could be measured. It runs whatever Copilot picks.
+- **Ollama** — it runs the first model you have pulled, or `QUORUM_OLLAMA_MODEL`.
+
 ## OpenCode — probed 2026-09-08, rejected
 
 Version **1.18.23**, installed at `~/.opencode/bin/opencode`. It is a capable agentic CLI
@@ -169,9 +178,9 @@ run shell commands, but nothing bounds it per run: permissions live only in the 
 **global** `~/.gemini/antigravity-cli/settings.json` with no workspace-local override, and
 `--dangerously-skip-permissions` was measured writing *outside* its `--add-dir` workspace —
 with and without `--sandbox`. So a worktree gives review and disposal but not isolation, and
-verify and delegate cannot be enforced. What it does have is a genuine harness-enforced
-read-only consult: headless `--print` auto-denies `write_file` and `command` while leaving
-`read_file` working, which makes it the one read-only provider that opens your repo itself
+verify and delegate cannot be enforced. Its own headless
+refusal of writes ended somewhere between 1.1.21 and 1.6.4, so the consult tier is enforced
+from outside, by a macOS sandbox, and does not exist on Linux. It is still a read-only provider that opens your repo itself
 instead of being pasted excerpts. See [field-notes.md](field-notes.md#antigravity-agy).
 
 **Gateways are not agents either.** OpenRouter routes to ~60 vendors behind one key, but the

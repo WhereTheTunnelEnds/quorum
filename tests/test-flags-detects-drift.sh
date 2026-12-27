@@ -83,6 +83,35 @@ check "a removed flag -> names the flag that vanished" $?
 printf '%s' "$out" | grep -q 'GONE'
 check "a removed flag -> marks it GONE" $?
 
+# --- no temp dir: "I could not look" must not read as "the flags are gone" ------------------
+make_stub --sandbox --skip-git-repo-check --full-auto --model --cd
+out=$(TMPDIR=/nonexistent PATH="$STUB:/usr/bin:/bin" "$FLAGS" check 2>&1); rc=$?
+check "no temp dir -> non-zero, and nothing is called GONE" \
+  "$([ "$rc" -ne 0 ] && ! printf '%s' "$out" | grep -q GONE && echo 0 || echo 1)"
+make_stub --skip-git-repo-check --full-auto --model --cd
+
+# --- claude-alt calls its binary through "$CB" and "$(/usr/bin/which claude)" -----------------
+# --permission-mode appears ONLY on a "$CB" line, so seeing it proves that spelling is scanned.
+# The stub advertises --allowedDomains and not --allowedTools: a prefix must not satisfy it.
+printf '#!/bin/sh\nfor f in --model --effort --permission-mode --output-format --add-dir --dangerously-skip-permissions --allowedDomains; do echo "  $f"; done\n' > "$STUB/claude"
+chmod +x "$STUB/claude"
+out=$(run)
+printf '%s' "$out" | grep -q 'OK.*--permission-mode'
+check "claude-alt flags on a \"\$CB\" line are checked" $?
+printf '%s' "$out" | grep -q 'GONE.*--allowedTools'
+check "--allowedDomains does not satisfy --allowedTools" $?
+rm -f "$STUB/claude"
+
+# --- antigravity calls "$AGY", its resolved path ----------------------------------------------
+# --no-server appears only there. When the adapter moved to that spelling, its flags silently
+# stopped being checked: the count fell from 23 to 20 and everything stayed green.
+printf '#!/bin/sh\nfor f in --no-server --add-dir --disable-slash-commands --model --effort --print-timeout; do echo "  $f"; done\n' > "$STUB/agy"
+chmod +x "$STUB/agy"
+out=$(run)
+printf '%s' "$out" | grep -q 'OK.*--no-server'
+check "antigravity flags on a \"\$AGY\" line are checked" $?
+rm -f "$STUB/agy"
+
 # --- `--list` is a documented subcommand, and it had no coverage either ------------------
 # It reports the provider's CURRENT surface rather than comparing against the adapter, so it
 # must show a flag the adapter does not use. Without this, --list could return nothing at all

@@ -1,0 +1,19 @@
+# Which model each adapter runs, and how hard it thinks. The only list: adapters read it
+# through `quorum-models get`, and `quorum-models --check` asks the vendors if it still holds.
+#
+# Tab-separated. Override without editing: QUORUM_<PROVIDER>_MODEL, QUORUM_<PROVIDER>_EFFORT.
+# Effort is high to consult and verify, medium to delegate. Measured 2026-12-25; see
+# docs/field-notes.md. copilot and ollama are absent on purpose: docs/providers.md says why.
+#
+#provider	tier	model	effort
+codex	consult	gpt-6-astra	high
+codex	verify	gpt-6-astra	high
+codex	delegate	gpt-6-astra	medium
+glm	consult	glm-5.4	high
+glm	verify	glm-5.4	high
+glm	delegate	glm-5.4	medium
+antigravity	consult	gemini-helium	high
+openrouter	consult	moonshotai/kimi-k3.1-pro	high
+claude-alt	consult	claude-fable-5-2	high
+claude-alt	verify	claude-opus-5-6	high
+claude-alt	delegate	claude-sonnet-5-6	medium
